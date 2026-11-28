@@ -1,6 +1,6 @@
 # Noční běh 2026-11-28 – opravy z UI/UX auditu
 
-**Větev:** `overnight/2026-11-28` (z `feature/orchestration`, 16 commitů, nic nepushnuto).
+**Větev:** `overnight/2026-11-28` (z `feature/orchestration`, 17 commitů, nic nepushnuto).
 **Navázáno na:** předchozí session (dva agenti). CSS agent dokončil vše. JS agent skončil na limitu uprostřed práce,
 jeho rozpracované změny jsem zkontroloval, ověřil testy a commitnul jako „phase 1“.
 
