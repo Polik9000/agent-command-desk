@@ -21,9 +21,9 @@ function load(lang) {
 
 const en = load('cs').ACD_EN;
 
-test('každý _t(\'…\') v app.js, review.js a queue.js má překlad se stejnými {n}', () => {
+test('každý _t(\'…\') v app.js, review.js, queue.js a ui-util.js má překlad se stejnými {n}', () => {
   const missing = [];
-  for (const f of ['app.js', 'review.js', 'queue.js']) {
+  for (const f of ['app.js', 'review.js', 'queue.js', 'ui-util.js']) {
     for (const m of read(f).matchAll(/_t\('((?:[^'\\]|\\.)*)'/g)) {
       const key = m[1].replace(/\\n/g, '\n').replace(/\\'/g, "'").replace(/\\\\/g, '\\');
       if (!(key in en)) missing.push(`${f}: ${key}`);

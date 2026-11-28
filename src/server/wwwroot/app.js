@@ -2116,12 +2116,30 @@ function showLimit(accountId, resetsAt, detail) {
   showBanner('err', parts, actions);
 }
 
+/** Tlačítko k vysvětlené chybě (AcdUtil.explainError → action). */
+function errorAction(action) {
+  if (action === 'login') return button(_t('Jak se přihlásit'), 'btn-ghost btn-small', () => openLoginHelp(S.account));
+  if (action === 'model') return button(_t('Vybrat jiný model'), 'btn-ghost btn-small', () => { $('#runopts').open = true; $('#model').focus(); });
+  if (action === 'new') return button(_t('Nové sezení'), 'btn-ghost btn-small', () => newSession());
+  if (action === 'restart') return button(_t('Zavřít okno'), 'btn-ghost btn-small', () => window.close());
+  return null;
+}
 function showError(title, detail) {
   const box = el('div', 'msg msg--error');
   box.appendChild(el('div', 'eyebrow', title));
-  if (detail) box.appendChild(el('pre', null, detail));
+  // Známá chyba (chybějící CLI, odhlášení, model, síť…): česká věta, co dělat, tlačítko; surový text pod „Podrobnosti“.
+  const ex = detail ? AcdUtil.explainError(detail) : null;
+  if (ex) {
+    box.appendChild(el('p', 'err-text', ex.text));
+    box.appendChild(el('p', 'err-hint', ex.hint));
+    const act = errorAction(ex.action);
+    if (act) box.appendChild(act);
+    const more = el('details', 'err-more');
+    more.append(el('summary', null, _t('Podrobnosti')), el('pre', null, detail));
+    box.appendChild(more);
+  } else if (detail) box.appendChild(el('pre', null, detail));
   append(box, true);
-  announce(`${title}${detail ? ': ' + detail.slice(0, 200) : ''}`, 'assertive');
+  announce(`${title}: ${ex ? ex.text + ' ' + ex.hint : (detail || '').slice(0, 200)}`, 'assertive');
 }
 
 /* ---------- Odpověď Claude: Markdown + tlačítko Kopírovat ---------- */

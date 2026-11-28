@@ -681,6 +681,13 @@ textarea::placeholder { color: var(--gray-3); }
 .side-tools { display: flex; justify-content: flex-end; margin-top: var(--space-1); }
 #foot-model:empty { display: none; }
 
+/* ---------- Srozumitelné chyby (UX-003): věta, rada, akce; surový text sbalený ---------- */
+.msg--error .err-text { margin: .3em 0 0; font-weight: 700; }
+.msg--error .err-hint { margin: .2em 0 var(--space-2); color: var(--text-muted); }
+.msg--error .err-more { margin-top: var(--space-2); }
+.msg--error .err-more summary { cursor: pointer; font-size: var(--fs-small); color: var(--text-muted); }
+.msg--error .err-more summary:hover { color: var(--fg); }
+
 /* ---------- Účet či projekt nejde použít (UX-001): poznámka pod polem, úvodní karta, čip ---------- */
 .composer-block { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
   padding: var(--space-2) var(--space-3); border: 2px solid var(--err); border-radius: var(--radius); background: var(--gray-1); font-size: var(--fs-small); }
