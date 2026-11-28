@@ -3503,7 +3503,8 @@ const DRAFTS_KEY = 'acd.drafts';
 const DRAFTS_ON_KEY = 'acd.drafts.on';
 const DRAFT_MAX = 30, DRAFT_DAYS = 30, DRAFT_CHARS = 20_000;
 const draftsOn = () => load(DRAFTS_ON_KEY) !== '0';
-const draftKey = () => `${S.account}|${S.project}|${S.sessionId || _t('nové')}`;
+// Klíč nezávisí na jazyku (dřív _t('nové')): koncept nového sezení musí přežít i změnu jazyka.
+const draftKey = () => `${S.account}|${S.project}|${S.sessionId || 'nové'}`;
 const DR = { timer: null, skip: false };
 function readDrafts() {
   try { const o = JSON.parse(load(DRAFTS_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; }
@@ -4623,6 +4624,8 @@ async function main() {
       await new Promise((r) => setTimeout(r, 1000));
       st = await loadState();
     }
+    // Po obnovení okna (F5, změna jazyka) vrátit rozepsanou zprávu nového sezení – uložil ji reloadWindow().
+    if (!$('#prompt').value) restoreDraft();
     // Nedostupný účet či projekt: návod je v prázdné konverzaci (renderSetupCard) a pod polem (renderSendBlock), banner netřeba.
     const b = sendBlock();
     if (b) announce(b.kind === 'account' ? _t('Účet {0} zatím nejde použít: {1}', b.account.label, b.reason) : _t('Složka projektu „{0}“ neexistuje.', b.project.label), 'assertive');
