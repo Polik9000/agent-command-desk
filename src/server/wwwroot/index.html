@@ -104,10 +104,15 @@
         <div class="composer-bar">
           <fieldset class="seg seg-mode" id="modes">
             <legend class="sr-only">Režim</legend>
-            <label class="seg-item"><input type="radio" name="mode" value="auto" checked><span>Auto</span></label>
-            <label class="seg-item"><input type="radio" name="mode" value="plan"><span>Plán</span></label>
-            <label class="seg-item" title="Úpravy souborů v projektu bez ptaní, příkazy v terminálu se ptají"><input type="radio" name="mode" value="acceptEdits"><span>Úpravy</span></label>
-            <label class="seg-item" id="mode-ask" hidden title="Claude Code se zeptá na každý zápis a příkaz"><input type="radio" name="mode" value="default"><span>Ručně</span></label>
+            <!-- Vysvětlení režimu: viditelné při najetí i fokusu z klávesnice, čtečka ho čte přes aria-describedby (ne jen title) -->
+            <label class="seg-item"><input type="radio" name="mode" value="auto" checked aria-describedby="mode-hint-auto"><span>Auto</span></label>
+            <small class="seg-hint" id="mode-hint-auto">Claude rovnou pracuje, na svolení se ptá jen výjimečně.</small>
+            <label class="seg-item"><input type="radio" name="mode" value="plan" aria-describedby="mode-hint-plan"><span>Plán</span></label>
+            <small class="seg-hint" id="mode-hint-plan">Claude nejdřív navrhne postup a nic nezmění. Plán pak schválíte.</small>
+            <label class="seg-item"><input type="radio" name="mode" value="acceptEdits" aria-describedby="mode-hint-edits"><span>Úpravy</span></label>
+            <small class="seg-hint" id="mode-hint-edits">Úpravy souborů v projektu bez ptaní, příkazy v terminálu se ptají</small>
+            <label class="seg-item" id="mode-ask" hidden><input type="radio" name="mode" value="default" aria-describedby="mode-hint-ask"><span>Ručně</span></label>
+            <small class="seg-hint" id="mode-hint-ask">Claude Code se zeptá na každý zápis a příkaz</small>
           </fieldset>
           <details class="runopts" id="runopts">
             <summary class="btn btn-ghost btn-pill" id="runopts-summary" title="Model a effort pro další zprávy">Model</summary>

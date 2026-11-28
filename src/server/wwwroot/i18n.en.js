@@ -926,4 +926,6 @@ window.ACD_EN = {
   "chybí": "missing",
   "Opravit cestu": "Fix path",
   "Zadejte novou cestu ke složce a přidejte projekt. Starou položku „{0}“ pak odeberte.": "Enter the new folder path and add the project. Then remove the old entry “{0}”.",
+  "Claude rovnou pracuje, na svolení se ptá jen výjimečně.": "Claude gets straight to work and asks for permission only rarely.",
+  "Claude nejdřív navrhne postup a nic nezmění. Plán pak schválíte.": "Claude first proposes a plan and changes nothing. You then approve the plan.",
 };
