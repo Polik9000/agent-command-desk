@@ -362,6 +362,15 @@
     <p class="set-hint">Claude odpoví z kontextu otevřeného sezení v režimu Plán (nic nemění). Otázka ani odpověď se do sezení nezapíšou.</p>
   </dialog>
 
+  <dialog class="dialog dialog--confirm" id="confirmdlg" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+    <h2 class="dialog-title" id="confirm-title"></h2>
+    <div class="confirm-body" id="confirm-body"></div>
+    <div class="dialog-actions confirm-actions">
+      <button type="button" class="btn btn-ghost" id="confirm-cancel">Zrušit</button>
+      <button type="button" class="btn btn-danger" id="confirm-ok">Potvrdit</button>
+    </div>
+  </dialog>
+
   <div class="sr-only" id="announce" aria-live="assertive" aria-atomic="true"></div>
   <div class="sr-only" id="announce-polite" aria-live="polite" aria-atomic="true"></div>
 

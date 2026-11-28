@@ -681,6 +681,13 @@ textarea::placeholder { color: var(--gray-3); }
 .side-tools { display: flex; justify-content: flex-end; margin-top: var(--space-1); }
 #foot-model:empty { display: none; }
 
+/* ---------- Potvrzovací dialog (UX-007) ---------- */
+.dialog--confirm { width: min(32rem, calc(100vw - 2rem)); }
+.dialog--confirm .dialog-title { font-size: 1.2rem; margin-bottom: var(--space-3); overflow-wrap: anywhere; }
+.confirm-body p { margin: 0 0 var(--space-2); }
+.confirm-list { margin: 0 0 var(--space-2); padding-left: 1.2em; max-height: 12rem; overflow: auto; font: var(--fs-small)/1.4 var(--font-mono); overflow-wrap: anywhere; }
+.confirm-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: var(--space-3); }
+
 /* ---------- Srozumitelné chyby (UX-003): věta, rada, akce; surový text sbalený ---------- */
 .msg--error .err-text { margin: .3em 0 0; font-weight: 700; }
 .msg--error .err-hint { margin: .2em 0 var(--space-2); color: var(--text-muted); }

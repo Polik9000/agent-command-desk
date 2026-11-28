@@ -696,12 +696,42 @@ function markCurrentSession() {
   $('#foot-session').textContent = S.sessionId ? _t('sezení {0}', S.sessionId.slice(0, 8)) : _t('Nové sezení');
 }
 
+/* ---------- Potvrzení: vlastní dialog místo confirm() – akční popisky, vzhled i jazyk aplikace ---------- */
+/**
+ * @param {{title: string, body?: string|string[], list?: string[], ok: string, cancel?: string, danger?: boolean}} o
+ * @returns {Promise<boolean>} true = potvrzeno; Zrušit, Esc i zavření = false. Fokus začíná na bezpečné volbě.
+ */
+function confirmDialog({ title, body, list, ok, cancel = _t('Zrušit'), danger = false }) {
+  const d = $('#confirmdlg');
+  if (d.open) return Promise.resolve(false);
+  $('#confirm-title').textContent = title;
+  const b = $('#confirm-body');
+  b.textContent = '';
+  for (const p of [].concat(body || [])) b.appendChild(el('p', null, p));
+  if (list && list.length) { const ul = el('ul', 'confirm-list'); for (const x of list) ul.appendChild(el('li', null, x)); b.appendChild(ul); }
+  const okBtn = $('#confirm-ok'), cancelBtn = $('#confirm-cancel');
+  okBtn.textContent = ok;
+  cancelBtn.textContent = cancel;
+  okBtn.className = 'btn ' + (danger ? 'btn-danger' : 'btn-accent');
+  return new Promise((resolve) => {
+    const done = (v) => { okBtn.onclick = cancelBtn.onclick = d.onclose = d.onkeydown = null; if (d.open) d.close(); resolve(v); };
+    okBtn.onclick = () => done(true);
+    cancelBtn.onclick = () => done(false);
+    d.onclose = () => done(false);
+    // Esc zavře jen tento dialog: bez toho by Chrome mohl zavřít i dialog pod ním (Nastavení) – sdružuje dialogy otevřené bez kliknutí mezi nimi.
+    d.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } };
+    d.showModal();
+    cancelBtn.focus();
+  });
+}
+
 /** Přepnutí účtu/projektu/sezení: fronta patří k aktuálnímu sezení → po potvrzení se zahodí. */
-function leaveContext() {
+async function leaveContext() {
   if (!S.queue.length) return true;
   const n = S.queue.length;
   const what = ACD_LANG === 'en' ? `${n} ${n === 1 ? 'message' : 'messages'}` : plural(n, 'čeká 1 zpráva', `čekají ${n} zprávy`, `čeká ${n} zpráv`);
-  if (!confirm(_t('Ve frontě {0} pro toto sezení. Při přepnutí se fronta zahodí. Pokračovat?', what))) return false;
+  if (!(await confirmDialog({ title: _t('Zahodit frontu?'), body: _t('Ve frontě {0} pro toto sezení. Při přepnutí se fronta zahodí.', what),
+    ok: _t('Zahodit frontu a přepnout'), cancel: _t('Zůstat'), danger: true }))) return false;
   S.queue.clear();
   S.queueEdit = null;
   S.queueWaitingEdit = false;
@@ -709,8 +739,8 @@ function leaveContext() {
   return true;
 }
 
-function newSession() {
-  if (S.run || !leaveContext()) return;
+async function newSession() {
+  if (S.run || !(await leaveContext())) return;
   S.openSeq++; // případné načítání jiného sezení už nic nevykreslí
   setStatus('');
   if (!DR.skip) saveDraft();
@@ -767,7 +797,7 @@ function showOlderHistory(silent) {
 }
 
 async function openSession(id) {
-  if (S.run || !leaveContext()) return;
+  if (S.run || !(await leaveContext())) return;
   const seq = ++S.openSeq;
   saveDraft();
   cancelContinue();
@@ -812,7 +842,7 @@ async function openSession(id) {
 /** @returns {Promise<boolean>} zda se účet opravdu přepnul */
 async function switchAccount(id) {
   if (S.run || id === S.account) return false;
-  if (!leaveContext()) { renderAccounts(); return false; }
+  if (!(await leaveContext())) { renderAccounts(); return false; }
   saveDraft();
   DR.skip = true;
   discardPending();
@@ -820,7 +850,7 @@ async function switchAccount(id) {
   loadRunOpts();
   applyAccent();
   renderAccounts();
-  newSession();
+  await newSession();
   await loadSessions();
   return true;
 }
@@ -828,14 +858,14 @@ async function switchAccount(id) {
 async function switchProject(id) {
   CMDLOAD.p = null;
   if (S.run || id === S.project) return;
-  if (!leaveContext()) { $('#project').value = S.project; return; }
+  if (!(await leaveContext())) { $('#project').value = S.project; return; }
   saveDraft();
   DR.skip = true;
   discardPending();
   S.project = id;
   GC.items = [];
   renderCommentBar();
-  newSession();
+  await newSession();
   await Promise.all([loadSessions(), loadGit()]);
 }
 
@@ -1694,9 +1724,10 @@ function setupGitComments() {
     if ($('#git-diff .diff-form')) { e.preventDefault(); closeCommentForm(); }
   });
   $('#git-comments-send').addEventListener('click', sendComments);
-  $('#git-comments-clear').addEventListener('click', () => {
+  $('#git-comments-clear').addEventListener('click', async () => {
     const n = GC.items.length;
-    if (!n || !confirm(_t('Zahodit {0} {1}?', n, plural(n, 'komentář', 'komentáře', 'komentářů')))) return;
+    if (!n || !(await confirmDialog({ title: _t('Zahodit {0} {1}?', n, plural(n, 'komentář', 'komentáře', 'komentářů')),
+      body: _t('Komentáře ještě nebyly odeslány Claudovi.'), ok: _t('Zahodit komentáře'), cancel: _t('Ponechat'), danger: true }))) return;
     GC.items = [];
     renderLineComments();
     renderCommentBar();
@@ -1923,8 +1954,9 @@ function startRename(li, p) {
 
 async function removeProject(p) {
   const current = p.id === S.project;
-  if (!confirm(_t('Odebrat projekt „{0}“ ze seznamu?\n\nSložka ani sezení se nesmažou, jen zmizí z aplikace.', p.label))) return;
-  if (current && !leaveContext()) return;
+  if (!(await confirmDialog({ title: _t('Odebrat projekt „{0}“ ze seznamu?', p.label),
+    body: _t('Složka ani sezení se nesmažou, projekt jen zmizí z aplikace.'), ok: _t('Odebrat projekt'), danger: true }))) return;
+  if (current && !(await leaveContext())) return;
   await changeProject('DELETE', p.id, undefined, _t('Projekt „{0}“ odebrán.', p.label));
 }
 
@@ -1959,11 +1991,12 @@ async function addProjectSubmit(e) {
 }
 
 /** Jazyk rozhraní: uložit a okno znovu načíst (klíč se do adresy vrátí jen na okamžik, jako při spuštění). */
-function changeLanguage(lang) {
+async function changeLanguage(lang) {
   const back = () => { for (const i of document.querySelectorAll('input[name="lang"]')) i.checked = i.value === ACD_LANG; };
   if (lang === ACD_LANG) return;
   if (S.run) { setMsg(_t('Jazyk jde změnit, až Claude doběhne.'), 'err'); back(); return; }
-  if ((S.queue.length || S.pending.length) && !confirm(_t('Fronta a nepoužité přílohy se při změně jazyka zahodí. Pokračovat?'))) { back(); return; }
+  if ((S.queue.length || S.pending.length) && !(await confirmDialog({ title: _t('Změnit jazyk?'),
+    body: _t('Fronta a nepoužité přílohy se při změně jazyka zahodí. Rozepsaný text zůstane.'), ok: _t('Změnit jazyk'), danger: true }))) { back(); return; }
   saveDraft();
   S.queue.clear();
   discardPending();
@@ -3696,8 +3729,8 @@ function attachUuid(bubble, uuid) {
   bubble.dataset.uuid = uuid;
   const b = el('button', 'msg-rewind', '↶');
   b.type = 'button';
-  b.title = _t('Vrátit soubory projektu do stavu před touto zprávou');
-  b.setAttribute('aria-label', _t('Vrátit soubory do stavu před touto zprávou'));
+  b.title = _t('Vrátit jen soubory projektu do stavu před touto zprávou (konverzace zůstane)');
+  b.setAttribute('aria-label', _t('Vrátit jen soubory do stavu před touto zprávou'));
   b.addEventListener('click', () => rewindTo(uuid, b));
   bubble.appendChild(b);
 }
@@ -3717,9 +3750,10 @@ async function rewindTo(uuid, btn) {
       : _t('K této zprávě není co vracet – od ní se nezměnil žádný soubor (nebo změny udělal příkaz v terminálu, ty se nevracejí).'))], []);
     return;
   }
-  const list = r.files.slice(0, 20).join('\n') + (r.files.length > 20 ? _t('\n… a dalších {0}', r.files.length - 20) : '');
-  if (!confirm(_t('Vrátit {0} {1} do stavu před touto zprávou?\n\n{2}\n\n', r.files.length, plural(r.files.length, 'soubor', 'soubory', 'souborů'), list)
-    + _t('Změny od té doby (i vaše vlastní v těchto souborech) se ztratí. Konverzace zůstane, jak je.'))) return;
+  const list = r.files.slice(0, 20).concat(r.files.length > 20 ? [_t('… a dalších {0}', r.files.length - 20)] : []);
+  if (!(await confirmDialog({ title: _t('Vrátit {0} {1} do stavu před touto zprávou?', r.files.length, plural(r.files.length, 'soubor', 'soubory', 'souborů')),
+    body: [_t('Konverzace zůstane, jak je – vrátí se jen soubory.'), _t('Změny od té doby (i vaše vlastní v těchto souborech) se ztratí.')],
+    list, ok: _t('Vrátit soubory'), cancel: _t('Ponechat'), danger: true }))) return;
   try {
     const d = await apiJson(url, { method: 'POST', body: { messageId: uuid, dryRun: false } });
     append(el('div', 'msg msg--note', _t('Soubory vráceny do stavu před vybranou zprávou ({0} {1}).', d.files.length || r.files.length, plural(r.files.length, 'soubor', 'soubory', 'souborů'))), true);
@@ -4096,7 +4130,8 @@ function renderSettingsAccountsFull(view) {
       li.appendChild(copy);
     }
     const rm = button(_t('Odebrat'), 'btn-danger btn-small', async () => {
-      if (!confirm(_t('Odebrat účet „{0}“ z aplikace?\n\nPřihlášení ani sezení se nesmažou, účet jen zmizí ze seznamu.', a.label))) return;
+      if (!(await confirmDialog({ title: _t('Odebrat účet „{0}“ z aplikace?', a.label),
+        body: _t('Přihlášení ani sezení se nesmažou, účet jen zmizí ze seznamu.'), ok: _t('Odebrat účet'), danger: true }))) return;
       await changeAccount('DELETE', a.id, undefined, _t('Účet „{0}“ odebrán.', a.label));
     });
     rm.disabled = view.accounts.length <= 1 || (!!S.run && S.run.account === a.id);
