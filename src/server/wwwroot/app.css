@@ -690,6 +690,14 @@ textarea::placeholder { color: var(--gray-3); }
 .side-tools { display: flex; justify-content: flex-end; margin-top: var(--space-1); }
 #foot-model:empty { display: none; }
 
+/* ---------- Tipy v prázdném stavu, náhled barvy účtu ---------- */
+.empty-tips { position: relative; margin: var(--space-3) 0 0; padding: 0; list-style: none; display: grid; gap: .35em; color: var(--text-muted); font-size: var(--fs-small); }
+.empty-tips kbd { font: 700 var(--fs-2xs)/1 var(--font-mono); padding: .2em .45em; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--gray-1); color: var(--fg); }
+.empty:has(.setup-card:not([hidden])) .empty-tips { display: none; }
+.acc-preview { order: 10; margin: 0; flex-basis: 100%; font-size: var(--fs-small); color: var(--text-muted); }
+.acc-preview:empty { display: none; }
+.acc-preview-chip { display: inline-block; padding: .2em .7em; border-radius: 999px; font-weight: 700; margin-right: .3em; }
+
 /* ---------- Ikony SVG (UI-006) ---------- */
 .ico { width: 1em; height: 1em; vertical-align: -.125em; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 .btn-icon .ico, .s-rename .ico, .msg-rewind .ico { display: block; margin: auto; }

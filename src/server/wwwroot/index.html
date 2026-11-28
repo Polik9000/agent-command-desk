@@ -78,6 +78,11 @@
           <h2 class="empty-title">Co dnes uděláme</h2>
           <p class="empty-text">Napište zadání. Režim <strong>Plán</strong> nejdřív navrhne postup a nic nezmění,
             režim <strong>Auto</strong> rovnou pracuje.</p>
+          <ul class="empty-tips">
+            <li><kbd>Ctrl</kbd>+<kbd>K</kbd> otevře příkazy, skilly a akce</li>
+            <li><kbd>/</kbd> v poli nabídne příkazy Claude Code, <kbd>@</kbd> soubory projektu</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> odešle, <kbd>Esc</kbd> zastaví běžící práci</li>
+          </ul>
           <div class="setup-card" id="setup-card" hidden>
             <h3 class="eyebrow" id="setup-title">Než začneme</h3>
             <p class="setup-reason" id="setup-reason"></p>
@@ -123,8 +128,9 @@
               <label class="field"><span class="eyebrow">Effort – jak důkladně přemýšlí</span><select id="effort"></select></label>
               <label class="runopts-check" id="chrome-row" hidden><input type="checkbox" id="chrome-toggle"> Claude in Chrome – Claude smí ovládat
                 váš Chrome (rozšíření Claude in Chrome); každou akci v prohlížeči schvalujete v okně</label>
-              <label class="field"><span class="eyebrow">Orchestrace agentů</span><select id="orch" title="Auto: hlavní model smí část práce svěřit pracovníkům (subagentům) na Haiku a Sonnet. Platí pro toto sezení.">
+              <label class="field"><span class="eyebrow">Orchestrace agentů</span><select id="orch" aria-describedby="orch-hint">
                 <option value="off">Vypnuto</option><option value="auto">Auto</option></select></label>
+              <p class="runopts-hint" id="orch-hint">Auto: hlavní model smí část práce svěřit pracovníkům (subagentům) na Haiku a Sonnet. Platí pro toto sezení a může rychleji čerpat limit účtu.</p>
               <p class="runopts-hint">Model jde přepnout i za běhu (platí od dalšího kroku), effort, Chrome a orchestrace od další zprávy. Skutečně použitý model je v patičce.</p>
             </div>
           </details>
@@ -186,7 +192,8 @@
         <label class="set-field"><span>Název</span><input id="acc-label" maxlength="60" required autocomplete="off" placeholder="např. Práce"></label>
         <label class="set-field"><span>E-mail účtu</span><input id="acc-email" type="email" maxlength="200" required autocomplete="off" spellcheck="false"></label>
         <label class="set-field set-field--wide"><span>Složka účtu Claude Code</span><input id="acc-dir" maxlength="1000" required autocomplete="off" spellcheck="false" placeholder="např. ~/.claude-prace nebo %USERPROFILE%\.claude-prace"></label>
-        <label class="set-field set-field--color"><span>Barva</span><input id="acc-color" type="color" value="#7aa2ff"></label>
+        <label class="set-field set-field--color"><span>Barva</span><input id="acc-color" type="color" value="#7aa2ff" aria-describedby="acc-color-preview"></label>
+        <p class="acc-preview" id="acc-color-preview" aria-live="polite"></p>
         <button type="submit" class="btn btn-accent btn-small">Přidat účet</button>
       </form>
       <p class="set-msg" id="set-accounts-msg" role="status" aria-live="polite"></p>

@@ -2119,6 +2119,8 @@ function setupSettings() {
   $('#settings').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }); // klik na pozadí
   $('#set-add').addEventListener('submit', addProjectSubmit);
   $('#set-add-account').addEventListener('submit', addAccountSubmit);
+  $('#acc-color').addEventListener('input', renderAccentPreview);
+  renderAccentPreview();
   $('#set-fullscreen').addEventListener('click', toggleFullscreen);
   $('#set-theme').addEventListener('change', (e) => { if (window.acdTheme) window.acdTheme.set(e.target.value); });
   for (const i of document.querySelectorAll('input[name="lang"]')) i.checked = i.value === ACD_LANG;
@@ -2385,8 +2387,8 @@ function showPlanCard(markdown, title, raw) {
   }
   const actions = el('div', 'plan-actions');
   const approve = button(_t('Schválit plán'), 'btn-accent', () => approvePlan(approve));
-  const review = button(_t('Připomínkovat'), 'btn-ghost', () => planComments(box, markdown || raw));
-  review.title = _t('Napsat připomínky k jednotlivým řádkům plánu');
+  const review = button(_t('Napsat připomínky k plánu'), 'btn-ghost', () => planComments(box, markdown || raw));
+  review.title = _t('Připomínky k jednotlivým řádkům – Claude plán přepracuje a nic nespustí');
   actions.append(approve, review, el('span', 'hint', _t('Schválení spustí plán v režimu Auto ve stejném sezení.')));
   box.appendChild(actions);
   append(box, true);
@@ -4215,6 +4217,20 @@ function renderSettingsAccountsFull(view) {
     li.appendChild(rm);
     ul.appendChild(li);
   }
+}
+/** Náhled barvy nového účtu: text na barvě a kontrast; barvu jako text aplikace sama zesvětlí/ztmaví (applyAccentContrast). */
+function renderAccentPreview() {
+  const v = $('#acc-color').value, p = $('#acc-color-preview'), U = AcdUtil;
+  const rgb = U.parseColor(v);
+  if (!rgb) { p.textContent = ''; return; }
+  const on = U.onAccent(v);
+  const ratio = U.contrast(rgb, U.parseColor(on)).toLocaleString(LOC, { maximumFractionDigits: 1 });
+  p.textContent = '';
+  const chip = el('span', 'acc-preview-chip', _t('Ukázka textu'));
+  chip.style.background = v;
+  chip.style.color = on;
+  p.append(chip, document.createTextNode(' ' + _t('Kontrast textu na barvě {0} : 1.', ratio)
+    + (U.contrast(rgb, U.parseColor(on)) < 4.5 ? ' ' + _t('Text na ní bude hůř čitelný – zvolte světlejší nebo tmavší odstín.') : '')));
 }
 async function changeAccount(method, id, body, okText) {
   const m = $('#set-accounts-msg');
