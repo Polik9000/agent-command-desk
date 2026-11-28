@@ -83,6 +83,11 @@ test('explainError: časté chyby CLI → věta, rada a akce', () => {
 
 test('explainError: neznámá nebo prázdná chyba → null (ukáže se surový text)', () => {
   assert.equal(U.explainError('něco se pokazilo'), null);
+  // čísla řádků, cesty a běžné hlášky nesmí vypadat jako odhlášení nebo chyba služby
+  assert.equal(U.explainError('SyntaxError at src/foo.js:401:12 Unexpected token'), null);
+  assert.equal(U.explainError('See docs/login/README.md, line 500'), null);
+  assert.equal(U.explainError('Permission to use Bash has been denied.'), null);
+  assert.equal(U.explainError('API Error: 401 {"type":"error","error":{"type":"authentication_error"}}').action, 'login');
   assert.equal(U.explainError(''), null);
   assert.equal(U.explainError(undefined), null);
 });

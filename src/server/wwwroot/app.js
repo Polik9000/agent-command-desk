@@ -747,7 +747,12 @@ function confirmDialog({ title, body, list, ok, cancel = _t('Zrušit'), danger =
   cancelBtn.textContent = cancel;
   okBtn.className = 'btn ' + (danger ? 'btn-danger' : 'btn-accent');
   return new Promise((resolve) => {
-    const done = (v) => { okBtn.onclick = cancelBtn.onclick = d.onclose = d.onkeydown = null; if (d.open) d.close(); resolve(v); };
+    // Výsledek až po události „close“ (přichází asynchronně): kdyby volající hned otevřel další potvrzení,
+    // pozdní „close“ tohoto dialogu by jinak zavřel ten nový.
+    const done = (v) => {
+      okBtn.onclick = cancelBtn.onclick = d.onclose = d.onkeydown = null;
+      if (d.open) { d.addEventListener('close', () => resolve(v), { once: true }); d.close(); } else resolve(v);
+    };
     okBtn.onclick = () => done(true);
     cancelBtn.onclick = () => done(false);
     d.onclose = () => done(false);
@@ -2628,7 +2633,11 @@ async function startRun(prompt, mode, files = [], opts = { model: S.model, effor
       try { msg = _tr((await res.json()).error) || msg; } catch { }
       throw new Error(msg);
     }
-    await readSse(res, (ev) => { run.events++; if (ev.type === 'exit') run.sawExit = true; handleEvent(ev, run, state); });
+    await readSse(res, (ev) => {
+      run.events++;
+      if (ev.type === 'exit') run.sawExit = true;
+      try { handleEvent(ev, run, state); } catch (err) { console.error('Událost běhu se nepodařilo zobrazit', ev.type, err); }
+    });
     // Proud skončil bez události „exit“ → spojení se přerušilo, běh nemusel doběhnout.
     if (!run.sawExit && !controller.signal.aborted) throw new Error(_t('Server přestal posílat data.'));
   } catch (e) {
@@ -3344,7 +3353,8 @@ async function stop() {
   setStatus(_t('Zastavuji…'), true);
   if (!run.runId) { run.controller.abort(); return; }
   // Když běh po ~5 s stále neskončil, přeruší se proud v prohlížeči (server při odpojení klienta běh zastaví).
-  clearTimeout(run.stopTimer);
+  // Opakované Esc / Zastavit lhůtu neodsouvá – zastavení už probíhá.
+  if (run.stopTimer) return;
   run.stopTimer = setTimeout(() => { if (S.run === run) { run.stopForced = true; run.controller.abort(); } }, 5000);
   try {
     const res = await api(`/api/runs/${run.runId}/stop`, { method: 'POST' });
@@ -3355,6 +3365,7 @@ async function stop() {
     }
   } catch (err) {
     clearTimeout(run.stopTimer);
+    run.stopTimer = null; // „Zkusit znovu“ spustí novou lhůtu
     if (S.run !== run) return;
     setStatus(run.mode === 'plan' ? _t('Claude plánuje…') : _t('Claude pracuje…'), true);
     showBanner('err', [el('strong', null, _t('Zastavení se nepovedlo')), document.createTextNode(` ${err.message}`)],
