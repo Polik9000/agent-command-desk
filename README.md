@@ -32,7 +32,7 @@ Runs on Windows and macOS (experimental). The UI is in **Czech and English** –
 - **Chat with Claude Code** – streamed answers, tool cards (Edit/MultiEdit/Write as coloured diffs, commands, results,
   images such as screenshots), clear "denied" badges; *Kopírovat* under every reply copies it as Markdown.
 - **Modes** – **Auto**, **Plán** (writes a plan, changes nothing; *Schválit plán* continues in Auto in the same session,
-  *Připomínkovat* lets you comment on lines of the plan and sends the comments back), **Úpravy** (file edits without
+  *Napsat připomínky k plánu* lets you comment on lines of the plan and sends the comments back), **Úpravy** (file edits without
   asking, commands ask) and **Ručně** (asks before every edit and command; needs `interactivePermissions`).
 - **Model and effort** – the *Model* button offers presets (*Rychlé* = Sonnet + low effort, *Běžná práce* = account
   default, *Důkladné* = Opus + high effort) or any allowlisted model and effort level, remembered per account. The footer
@@ -52,7 +52,7 @@ Runs on Windows and macOS (experimental). The UI is in **Czech and English** –
 ### Like the Claude Code terminal
 | Terminal | In the app |
 |---|---|
-| Esc | *Zastavit* interrupts; the session stays ready, the next message answers at once |
+| Esc | Esc (with an empty message field) or *Zastavit* interrupts; the session stays ready, the next message answers at once |
 | Shift+Tab, `/model` | mode and model can be switched while Claude works |
 | Ctrl+T (task list) | **Průběh** panel on the right: Claude's own task list, current step, %, time left |
 | subagents | one **agent card** each – task, type, state, tools, tokens, time; expand to watch live what it does |
@@ -61,7 +61,7 @@ Runs on Windows and macOS (experimental). The UI is in **Czech and English** –
 | Esc Esc, `/rewind` | ↶ next to your message rewinds the project files to the state before it (file list shown first) |
 | questions with options | a card with choices and your own answer (needs `interactivePermissions`) |
 | permission prompts | cards *Povolit jednou / Povolit vždy / Zamítnout*, edits shown as a diff (needs `interactivePermissions`) |
-| `/btw` | *Bokem* – a side question answered from the session in Plan mode, never saved (a half-written message moves into it) |
+| `/btw` | *Otázka bokem* – a side question answered from the session in Plan mode, never saved (a half-written message moves into it) |
 | `--fork-session` | ⑂ continue in a copy of a session; the original stays untouched |
 | `/rename` | ✎ renames the session in Claude Code itself (visible in the terminal too) |
 | `/resume` | session list with search across your and Claude's messages; sessions open in a terminal are marked |
@@ -69,7 +69,7 @@ Runs on Windows and macOS (experimental). The UI is in **Czech and English** –
 | `/export` | *Exportovat* saves the conversation as Markdown |
 
 ### Changes and files
-- **Git changes (read-only)** – click the branch in the header: changed files grouped as conflicts, staged, changed and
+- **Changes in the project (read-only, *Změny v projektu*)** – click the branch in the header: changed files grouped as conflicts, staged, changed and
   new, with a coloured diff. Click a line (or Enter on it) to write a comment; *Vložit do zprávy* turns all comments
   into one message for Claude. Nothing can be staged, committed or pushed from the app.
 - **Project files (read-only)** – *Soubory*: a flat list or folders (*Seznam* / *Složky*), search by name or path,
@@ -78,7 +78,7 @@ Runs on Windows and macOS (experimental). The UI is in **Czech and English** –
   and their state, tools used, MCP servers.
 
 ### Usage and limits
-- **Statistics** – the *Statistiky* button in the footer (or Ctrl+K → *Statistiky v čase*): tokens, turns, time and the API-price estimate for the last run and
+- **Statistics** – the *Statistiky* button in the footer (or Ctrl+K → *Statistiky – historie*): tokens, turns, time and the API-price estimate for the last run and
   the session, apart from your **subscription limit** (5-hour and 7-day windows). *Historie a grafy*: per day by
   project, model or account, limit usage over time, table and CSV export (only numbers are stored, 180 days).
 - **Several accounts** – a warning when an account gets close to its limit; when it hits it, one click switches to
@@ -132,7 +132,8 @@ Runs on Windows and macOS (experimental). The UI is in **Czech and English** –
 | Ctrl+Shift+Enter | While Claude works: add to the queue |
 | Enter / Shift+Enter | New line that continues a list / plain new line |
 | Ctrl+V | Paste text, or a screenshot as an attachment |
-| Esc | Close a dialog, the find bar or a suggestion list |
+| Esc | Close a dialog, the find bar or a suggestion list; with nothing open and an empty field, stop Claude's work |
+| F5 / Ctrl+R | Reload the window without losing access (the one-time key is passed on, like on a language switch) |
 
 ## Requirements
 - **Windows 10/11** or **macOS** (macOS is *experimental*: covered by CI tests, not yet tried by hand).

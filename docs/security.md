@@ -6,7 +6,9 @@ Claude Code login and never reads, copies or stores credentials.
 1. **Loopback only.** The server binds to `127.0.0.1`; port from config (`0` = random).
 2. **Per-launch token.** 256 random bits on every start, handed to the window in the URL fragment (`#t=…`, never sent
    in `Referer` or server logs). The page moves it into memory and strips it from the URL. Every `/api/*` request must
-   carry `X-ACD-Token` (constant-time comparison), otherwise **401**. The token is never written to disk.
+   carry `X-ACD-Token` (constant-time comparison), otherwise **401**. The token is never written to disk (nor to
+   `localStorage` / `sessionStorage`). A reload from the app (F5, Ctrl+R, language switch) puts it back into the
+   fragment only for that reload, and the new page strips it again; a reload from the browser menu loses access.
 3. **Host check.** `Host` must be `127.0.0.1:<port>` or `localhost:<port>`, otherwise **403** (DNS rebinding).
 4. **Origin check.** For non-GET/HEAD requests `Origin` is required and must equal the local origin; for GET it must
    match if present. `Sec-Fetch-Site` other than `same-origin`/`none` → **403**. No CORS headers.
