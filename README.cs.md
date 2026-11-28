@@ -34,7 +34,7 @@ Běží na Windows a macOS (experimentálně). Rozhraní je **česky i anglicky*
   výsledky, obrázky třeba ze snímků obrazovky), jasné štítky „zamítnuto“; *Kopírovat* pod každou odpovědí ji zkopíruje
   jako Markdown.
 - **Režimy** – **Auto**, **Plán** (napíše plán a nic nezmění; *Schválit plán* pokračuje v Autu ve stejném sezení,
-  *Připomínkovat* umožní komentovat řádky plánu a pošle komentáře zpět), **Úpravy** (úpravy souborů bez ptaní, příkazy se
+  *Napsat připomínky k plánu* umožní komentovat řádky plánu a pošle komentáře zpět), **Úpravy** (úpravy souborů bez ptaní, příkazy se
   ptají) a **Ručně** (ptá se před každou úpravou a příkazem; vyžaduje `interactivePermissions`).
 - **Model a effort** – tlačítko *Model* nabízí předvolby (*Rychlé* = Sonnet + nízký effort, *Běžná práce* = výchozí
   model účtu, *Důkladné* = Opus + vysoký effort) nebo libovolný povolený model a úroveň effortu, pamatuje se pro každý
@@ -57,7 +57,7 @@ Běží na Windows a macOS (experimentálně). Rozhraní je **česky i anglicky*
 ### Jako Claude Code v terminálu
 | Terminál | V aplikaci |
 |---|---|
-| Esc | *Zastavit* přeruší; sezení zůstane připravené, další zpráva odpoví hned |
+| Esc | Esc (při prázdném poli) nebo *Zastavit* přeruší; sezení zůstane připravené, další zpráva odpoví hned |
 | Shift+Tab, `/model` | režim a model jde přepnout za běhu |
 | Ctrl+T (seznam úkolů) | panel **Průběh** vpravo: vlastní seznam úkolů Clauda, aktuální krok, %, zbývající čas |
 | subagenti | každý má jednu **kartu agenta** – úkol, typ, stav, nástroje, tokeny, čas; po rozbalení živě vidíte, co dělá |
@@ -66,7 +66,7 @@ Běží na Windows a macOS (experimentálně). Rozhraní je **česky i anglicky*
 | Esc Esc, `/rewind` | ↶ u vaší zprávy vrátí soubory projektu do stavu před ní (nejdřív se ukáže seznam souborů) |
 | otázky s možnostmi | karta s volbami a vlastní odpovědí (vyžaduje `interactivePermissions`) |
 | žádosti o svolení | karty *Povolit jednou / Povolit vždy / Zamítnout*, úpravy jako diff (vyžaduje `interactivePermissions`) |
-| `/btw` | *Bokem* – otázka odpovězená z kontextu sezení v režimu Plán, nikdy se neuloží (rozepsaná zpráva se do ní přesune) |
+| `/btw` | *Otázka bokem* – otázka odpovězená z kontextu sezení v režimu Plán, nikdy se neuloží (rozepsaná zpráva se do ní přesune) |
 | `--fork-session` | ⑂ pokračovat v kopii sezení; původní zůstane nedotčené |
 | `/rename` | ✎ přejmenuje sezení přímo v Claude Code (název uvidíte i v terminálu) |
 | `/resume` | seznam sezení s hledáním ve vašich i Claudových zprávách; sezení otevřená v terminálu jsou označená |
@@ -74,7 +74,7 @@ Běží na Windows a macOS (experimentálně). Rozhraní je **česky i anglicky*
 | `/export` | *Exportovat* uloží konverzaci jako Markdown |
 
 ### Změny a soubory
-- **Změny v gitu (jen čtení)** – klik na větev v hlavičce: změněné soubory rozdělené na konflikty, připravené, změněné
+- **Změny v projektu (jen čtení)** – klik na větev v hlavičce: změněné soubory rozdělené na konflikty, připravené, změněné
   a nové, s barevným diffem. Klikněte na řádek (nebo na něm stiskněte Enter) a napište komentář; *Vložit do zprávy*
   z komentářů složí jednu zprávu pro Clauda. Z aplikace nejde nic přidat do indexu, commitnout ani pushnout.
 - **Soubory projektu (jen čtení)** – *Soubory*: plochý seznam nebo složky (*Seznam* / *Složky*), hledání podle názvu
@@ -84,7 +84,7 @@ Běží na Windows a macOS (experimentálně). Rozhraní je **česky i anglicky*
   jejich stav, použité nástroje, MCP servery.
 
 ### Spotřeba a limity
-- **Statistiky** – tlačítko *Statistiky* v patičce (nebo Ctrl+K → *Statistiky v čase*): tokeny, tahy, čas a odhad ceny
+- **Statistiky** – tlačítko *Statistiky* v patičce (nebo Ctrl+K → *Statistiky – historie*): tokeny, tahy, čas a odhad ceny
   API za poslední běh a sezení, odděleně od **limitu předplatného** (okna 5 hodin a 7 dní). *Historie a grafy*: po dnech
   podle projektu, modelu nebo účtu, využití limitu v čase, tabulka a export do CSV (ukládají se jen čísla, 180 dní).
 - **Více účtů** – upozornění, když se účet blíží limitu; když ho dosáhne, jedním kliknutím přepnete na jiný účet a zprávu
@@ -138,7 +138,8 @@ Běží na Windows a macOS (experimentálně). Rozhraní je **česky i anglicky*
 | Ctrl+Shift+Enter | Během práce: přidat do fronty |
 | Enter / Shift+Enter | Nový řádek, který dopíše seznam / obyčejný nový řádek |
 | Ctrl+V | Vložit text, nebo screenshot jako přílohu |
-| Esc | Zavřít dialog, lištu hledání nebo nabídku |
+| Esc | Zavřít dialog, lištu hledání nebo nabídku; když nic otevřené není a pole je prázdné, zastavit práci Clauda |
+| F5 / Ctrl+R | Obnovit okno bez ztráty přístupu (jednorázový klíč se předá dál, jako při změně jazyka) |
 
 ## Požadavky
 - **Windows 10/11** nebo **macOS** (macOS je *experimentální*: pokrytý testy v CI, ručně zatím nevyzkoušený).
@@ -284,6 +285,7 @@ souborů jsou pro tyto procesy zapnuté. Podrobnosti: [docs/claude-code-headless
 ```
 npm test        # ~120 testů: parser proudu, runner s falešným claude (řídicí požadavky, přerušení, kopie), config, nastavení, git, soubory, sezení, historie spotřeby, oprávnění, fronta, 401/403/CSP
 npm run check   # kontrola syntaxe
+node scripts/screenshots.mjs   # nové snímky do docs/screenshots (izolovaná instance, headless Chrome; jiná cesta: CHROME=…)
 ACD_OPEN_BROWSER=0 node src/server/server.mjs   # vypíše adresu s tokenem na interaktivní konzoli
 ```
 Testy nepotřebují skutečný `claude`; CI je spouští na Windows, macOS i Linuxu.

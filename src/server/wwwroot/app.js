@@ -37,6 +37,7 @@ const S = {
   orchDefault: 'off',    // orchestrace agentů: výchozí režim pro nová sezení (Nastavení → local/config.json)
   orchNext: null,        // volba pro ještě nezaložené sezení (pak se pamatuje u sezení, agents.js)
   orchNoteKey: null,     // poznámka o orchestraci se v sezení ukáže jen při změně
+  openSeq: 0,            // pořadí otevírání sezení (rychlé přepnutí nesmí promíchat historii)
   pending: [],           // přílohy připravené k odeslání
   attachNotice: null,
   mcp: {},               // stav MCP serverů z posledního init podle účtu a projektu (jen v paměti)
@@ -61,8 +62,31 @@ const ATTACH_MARK = '\n\nPřílohy od uživatele (soubory jen ke čtení, přeč
 async function api(path, { method = 'GET', body, signal } = {}) {
   const headers = { 'X-ACD-Token': S.token };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal, cache: 'no-store' });
+  let res;
+  try { res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal, cache: 'no-store' }); }
+  catch (e) { if (e.name !== 'AbortError') setOnline(false); throw e; }
+  setOnline(true);
   return res;
+}
+
+/* ---------- Spojení s místním serverem aplikace: když neodpovídá, je to vidět hned, ne až při další akci ---------- */
+const NET = { online: true, timer: null };
+function setOnline(on) {
+  if (on === NET.online) return;
+  NET.online = on;
+  const box = $('#offline');
+  if (!box) return;
+  box.hidden = on;
+  clearInterval(NET.timer);
+  if (!on) {
+    NET.timer = setInterval(pingServer, 5000); // zkoušet znovu, dokud se server neozve
+  } else {
+    announce(_t('Spojení se serverem aplikace je zpět.'));
+    if (!S.run) loadState().catch(() => {});
+  }
+}
+async function pingServer() {
+  try { await api('/api/ping'); } catch { /* dál offline */ }
 }
 async function apiJson(path, opts) {
   const res = await api(path, opts);
@@ -70,6 +94,32 @@ async function apiJson(path, opts) {
   try { data = await res.json(); } catch { /* prázdné tělo */ }
   if (!res.ok) throw new Error(_tr((data && data.error) || `HTTP ${res.status}`));
   return data;
+}
+
+/** Čtení SSE odpovědi (hlavní běh i Otázka bokem): události po prázdném řádku, více řádků „data:“ v bloku, CRLF,
+ *  zbytek po konci proudu. Vrací počet doručených událostí. Chyby sítě i výjimky z onEvent propadají volajícímu. */
+async function readSse(res, onEvent) {
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', count = 0;
+  const feed = (chunk) => {
+    for (const line of chunk.split('\n')) {
+      if (!line.startsWith('data: ')) continue;
+      let ev; try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+      count++;
+      onEvent(ev);
+    }
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    let idx;
+    while ((idx = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2); feed(chunk); }
+  }
+  buf += dec.decode();
+  if (buf.trim()) feed(buf);
+  return count;
 }
 
 /* ---------- Markdown ---------- */
@@ -86,6 +136,8 @@ function renderMd(target, text, highlight) {
   const html = window.marked ? marked.parse(text || '') : null;
   if (html != null && window.DOMPurify) {
     target.innerHTML = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style'] });
+    // Nadpisy z Markdownu nejsou nadpisy stránky: h1 → úroveň 3 … (nejvýš 6). Značka i vzhled zůstávají, mění se jen aria-level.
+    for (const h of target.querySelectorAll('h1, h2, h3, h4, h5, h6')) h.setAttribute('aria-level', String(AcdUtil.shiftHeading(+h.tagName[1])));
   } else {
     target.textContent = text || '';
   }
@@ -109,6 +161,8 @@ function append(node, force) {
   return node;
 }
 function clearChat() {
+  HIST.older = null;
+  HIST.box = null;
   chat().querySelectorAll(':scope > :not(#empty)').forEach((n) => n.remove());
   tools.clear(); // karty nástrojů odstraněné z chatu
   if (typeof AG !== 'undefined') AG.clear();
@@ -123,9 +177,10 @@ function resetSessionUi() {
   CTX.data = null;
   $('#foot-context').hidden = true;
 }
-/** Důležité hlášení pro čtečku obrazovky (přeruší čtení). Stav běhu hlásí #status zdvořile. */
-function announce(text) {
-  const r = $('#announce');
+/** Hlášení pro čtečku obrazovky. 'polite' (výchozí) počká, až čtečka domluví; 'assertive' přeruší čtení – jen pro žádosti
+ *  o svolení, chyby a limity. Stav běhu hlásí #status zdvořile. */
+function announce(text, level = 'polite') {
+  const r = $(level === 'assertive' ? '#announce' : '#announce-polite');
   r.textContent = '';
   setTimeout(() => { r.textContent = text; }, 50); // stejný text znovu = znovu přečíst
 }
@@ -195,12 +250,122 @@ function renderAccounts() {
     span.appendChild(el('i', 'swatch'));
     span.appendChild(document.createTextNode(a.label));
     label.title = a.ok ? a.email : _tr(a.error || '');
+    if (label.dataset.unavailable) {
+      // Důvod nejen v title: znak pro oko, text pro čtečku; kliknutí otevře návod k přihlášení.
+      const warn = el('b', 'chip-warn', '!');
+      warn.setAttribute('aria-hidden', 'true');
+      span.prepend(warn);
+      span.appendChild(el('em', 'sr-only', _t(' – nedostupný: {0}', _tr(a.error || ''))));
+      label.title = _t('{0} Klikněte pro návod k přihlášení.', _tr(a.error || ''));
+      label.addEventListener('click', (e) => { e.preventDefault(); if (!S.run) openLoginHelp(a.id); });
+    }
     input.addEventListener('change', () => switchAccount(a.id));
     label.append(input, span);
     fs.appendChild(label);
   }
+  renderSendBlock();
 }
 
+/* ---------- Účet a projekt jako první krok: když nejsou k dispozici, nejde odeslat a je vidět, co s tím ---------- */
+/** Proč teď nejde poslat zprávu (null = jde). „Ověřuji…“ neblokuje – ověření za chvíli doběhne. */
+function sendBlock() {
+  const a = accountById(S.account);
+  if (a && !a.ok && a.error !== 'Ověřuji…') return { kind: 'account', account: a, reason: _tr(a.error || '') };
+  const p = S.projects.find((x) => x.id === S.project);
+  if (p && !p.exists) return { kind: 'project', project: p };
+  return null;
+}
+/** Poznámka pod polem, stav tlačítka Odeslat a úvodní karta podle sendBlock(). */
+function renderSendBlock() {
+  const b = S.run ? null : sendBlock();
+  const send = $('#send');
+  const note = $('#composer-block');
+  note.textContent = '';
+  note.hidden = !b;
+  if (b) {
+    send.setAttribute('aria-disabled', 'true');
+    send.setAttribute('aria-describedby', 'composer-block');
+    note.append(el('span', null, b.kind === 'account'
+      ? _t('Účet {0} teď nejde použít ({1}), zprávu proto nejde odeslat.', b.account.label, b.reason.replace(/\.$/, ''))
+      : _t('Složka projektu „{0}“ neexistuje, zprávu proto nejde odeslat.', b.project.label)));
+    note.append(...blockActions(b, true));
+  } else {
+    send.removeAttribute('aria-disabled');
+    send.removeAttribute('aria-describedby');
+  }
+  renderSetupCard(b);
+}
+/** Tlačítka k nápravě: návod k přihlášení / nastavení projektu, případně jiný funkční účet. */
+function blockActions(b, small) {
+  const main = small ? 'btn-ghost btn-small' : 'btn-accent', other = small ? 'btn-ghost btn-small' : 'btn-ghost';
+  const out = [];
+  if (b.kind === 'account') {
+    out.push(button(_t('Jak se přihlásit'), main, () => openLoginHelp(b.account.id)));
+    const alt = otherAccount(b.account.id);
+    if (alt) out.push(button(_t('Použít {0}', alt.label), other, () => switchAccount(alt.id)));
+  } else {
+    out.push(button(_t('Opravit v Nastavení'), main, () => openSettingsAt('#set-projects-title')));
+  }
+  return out;
+}
+/** Prázdná konverzace + nedostupný účet či projekt: krátký návod ve třech krocích pod „Co dnes uděláme?“. */
+function renderSetupCard(b) {
+  const card = $('#setup-card');
+  card.hidden = !b;
+  if (!b) return;
+  const steps = $('#setup-steps'), acts = $('#setup-actions');
+  steps.textContent = '';
+  acts.textContent = '';
+  if (b.kind === 'account') {
+    $('#setup-reason').textContent = _t('Účet {0} zatím nejde použít: {1}', b.account.label, b.reason);
+    for (const s of [_t('Zkopírujte příkaz pro přihlášení (tlačítko níže).'),
+      _t('Vložte ho do terminálu (PowerShell), spusťte ho a v Claude Code napište /login.'),
+      _t('Po přihlášení se vraťte sem a klikněte na Zkontrolovat znovu.')]) steps.appendChild(el('li', null, s));
+    const copy = button(_t('Zkopírovat příkaz pro přihlášení'), 'btn-accent', () => copyLoginCommand(b.account.id, copy));
+    const again = button(_t('Zkontrolovat znovu'), 'btn-ghost', () => recheckAccounts(again));
+    acts.append(copy, again, button(_t('Nastavení účtů'), 'btn-ghost', () => openLoginHelp(b.account.id)));
+    const alt = otherAccount(b.account.id);
+    if (alt) acts.appendChild(button(_t('Použít {0}', alt.label), 'btn-ghost', () => switchAccount(alt.id)));
+  } else {
+    $('#setup-reason').textContent = _t('Složka projektu „{0}“ neexistuje.', b.project.label);
+    for (const s of [_t('Zkontrolujte, jestli se složka nepřesunula nebo nepřejmenovala.'),
+      _t('V Nastavení → Projekty přidejte správnou cestu (a starou položku odeberte).'),
+      _t('Nebo nahoře vyberte jiný projekt.')]) steps.appendChild(el('li', null, s));
+    acts.appendChild(button(_t('Otevřít Nastavení → Projekty'), 'btn-accent', () => openSettingsAt('#set-projects-title')));
+  }
+}
+/** Nastavení otevřené na dané sekci; volitelně fokus na prvek v ní. */
+async function openSettingsAt(headSel, focusSel) {
+  await openSettings();
+  const head = $(headSel);
+  if (head) head.scrollIntoView({ block: 'start' });
+  const t = focusSel && document.querySelector(focusSel);
+  if (t) { t.closest('li')?.classList.add('set-item--attn'); t.focus(); }
+}
+const openLoginHelp = (id) => openSettingsAt('#set-accounts-title', `#set-accounts li[data-account="${CSS.escape(id)}"] .login-cmd`);
+async function copyLoginCommand(id, btn) {
+  try {
+    const v = await apiJson('/api/settings');
+    const a = v.accounts.find((x) => x.id === id);
+    if (!a) throw new Error(_t('Účet už v nastavení není.'));
+    await copyText(loginCommand(a.configDir), btn, _t('Příkaz je ve schránce – vložte ho do terminálu a napište /login.'));
+  } catch (e) { setStatus(e.message); }
+}
+async function recheckAccounts(btn) {
+  btn.disabled = true;
+  setStatus(_t('Ověřuji účty…'), true);
+  try {
+    await api('/api/accounts/refresh', { method: 'POST' });
+    await loadState();
+    const b = sendBlock();
+    const text = b && b.kind === 'account' ? _t('Účet {0} stále nejde použít: {1}', b.account.label, b.reason) : _t('Účet je připravený.');
+    setStatus(text);
+    announce(text);
+  } catch (e) { setStatus(e.message); }
+  finally { btn.disabled = false; }
+}
+
+const ADD_PROJECT = ':add'; // hodnota položky „+ Přidat projekt…“ (id z Nastavení je slug a-z0-9-, dvojtečku nemá)
 function renderProjects() {
   const sel = $('#project');
   const cur = S.project;
@@ -208,14 +373,30 @@ function renderProjects() {
   for (const p of S.projects) {
     const o = el('option', null, p.exists ? p.label : _t('{0} (chybí)', p.label));
     o.value = p.id; o.disabled = !p.exists; o.selected = p.id === cur;
+    if (!p.exists) o.title = _t('Složka projektu neexistuje – opravte ji v Nastavení → Projekty.');
     sel.appendChild(o);
   }
+  const add = el('option', null, _t('+ Přidat projekt…'));
+  add.value = ADD_PROJECT;
+  sel.appendChild(add);
   sel.disabled = !!S.run;
 }
 
+/** Čitelnost vlastní barvy účtu: text na akcentu (--on-accent) černý/bílý podle kontrastu; akcent jako text na pozadí
+ *  (--accent-ink) se ztmaví/zesvětlí jen když je třeba. Bez úpravy platí výchozí hodnoty z theme.css. */
+function applyAccentContrast(accent) {
+  const st = document.documentElement.style, U = AcdUtil;
+  const on = U.onAccent(accent);
+  if (on === '#000') st.removeProperty('--on-accent'); else st.setProperty('--on-accent', on);
+  st.removeProperty('--accent-ink'); // aby se níže četlo pozadí motivu, ne předchozí úprava
+  const bgRaw = getComputedStyle(document.documentElement).getPropertyValue('--bg');
+  const bg = U.parseColor(bgRaw);
+  const ink = bg && U.accentInk(accent, bgRaw, U.luminance(bg) > 0.18);
+  if (ink && ink.adjusted) st.setProperty('--accent-ink', ink.color);
+}
 function applyAccent() {
   const a = accountById(S.account);
-  if (a) document.documentElement.style.setProperty('--accent', a.accent);
+  if (a) { document.documentElement.style.setProperty('--accent', a.accent); applyAccentContrast(a.accent); }
   document.title = (S.attention ? '● ' : '') + (a ? `${S.appName} – ${a.label}` : S.appName);
 }
 
@@ -319,12 +500,16 @@ function nestedAgent(ev, run) {
   if (ev.type === 'tool_use') { a.t.nm.textContent = agentTitle(a, ev.input, run); a.t.sm.textContent = ''; }
 }
 
+/** Effort pro člověka (hodnota pro Claude Code zůstává low/medium/…). */
+const EFFORT_LABEL = { low: _t('nízký'), medium: _t('střední'), high: _t('vysoký'), xhigh: _t('velmi vysoký'), max: _t('maximální') };
+const effortLabel = (e) => (e ? EFFORT_LABEL[e] || e : _t('Výchozí'));
+
 function renderRunOpts() {
   const sum = $('#runopts-summary');
   if (!sum) return;
   const custom = S.model || S.effort;
   const orch = currentOrch() === 'auto';
-  sum.textContent = (custom ? `${modelLabel(S.model)} · ${S.effort || _t('výchozí')}` : _t('Model: výchozí')) + (chromeOn() ? ' · Chrome' : '')
+  sum.textContent = (custom ? `${modelLabel(S.model)} · ${S.effort ? effortLabel(S.effort) : _t('výchozí')}` : _t('Model: výchozí')) + (chromeOn() ? ' · Chrome' : '')
     + (orch ? _t(' · Orchestrace') : '');
   sum.classList.toggle('is-custom', !!custom || orch);
   $('#orch').value = currentOrch();
@@ -332,10 +517,10 @@ function renderRunOpts() {
   // Volby a předvolby se staví jen jednou: přestavění by zrušilo fokus a klik by vypadal jako klik mimo panel.
   if (!box.childElementCount) {
     for (const m of S.models) { const o = el('option', null, m.label); o.value = m.id; ms.appendChild(o); }
-    for (const e of S.efforts) { const o = el('option', null, e || _t('Výchozí')); o.value = e; es.appendChild(o); }
+    for (const e of S.efforts) { const o = el('option', null, effortLabel(e)); o.value = e; es.appendChild(o); }
     for (const p of PRESETS.filter((x) => !x.model || S.models.some((m) => m.id === x.model))) {
       const b = button(p.label, 'btn-ghost btn-small', () => setRunOpts(p.model, p.effort));
-      b.title = `${modelLabel(p.model)} · effort ${p.effort || _t('výchozí')}`;
+      b.title = `${modelLabel(p.model)} · ${_t('effort')} ${p.effort ? effortLabel(p.effort) : _t('výchozí')}`;
       b.dataset.model = p.model; b.dataset.effort = p.effort;
       box.appendChild(b);
     }
@@ -372,8 +557,9 @@ function renderNotifyToggle() {
   const denied = supported && Notification.permission === 'denied';
   const on = notifyEnabled();
   for (const b of document.querySelectorAll('.notify-toggle')) {
-    b.textContent = on ? _t('Oznámení: zapnuto') : _t('Oznámení: vypnuto');
-    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.textContent = on ? _t('Oznámení: zapnuto') : _t('Oznámení: vypnuto'); // stav je jen v textu (ne i v aria-pressed)
+    b.removeAttribute('aria-pressed');
+    b.dataset.on = on ? 'true' : 'false';
     b.title = !supported ? _t('Prohlížeč oznámení nepodporuje.')
       : denied ? _t('Oznámení jsou v prohlížeči zakázaná (ikona zámku vedle adresy → Oznámení).')
         : _t('Upozornit, když Claude doběhne nebo čeká (jen když okno není aktivní).');
@@ -464,13 +650,15 @@ async function loadSessions() {
       + (hasDraft(s.id) ? ' • koncept' : '')));
     b.addEventListener('click', () => openSession(s.id));
     li.appendChild(b);
-    const r = el('button', 's-rename', '✎');
+    const r = el('button', 's-rename');
+    r.appendChild(icon('edit'));
     r.type = 'button';
     r.title = _t('Přejmenovat (název uvidíte i v Claude Code v terminálu)');
     r.setAttribute('aria-label', _t('Přejmenovat sezení {0}', title));
     r.addEventListener('click', () => renameSession(li, s, title));
     li.appendChild(r);
-    const f = el('button', 's-rename s-fork', '⑂');
+    const f = el('button', 's-rename s-fork');
+    f.appendChild(icon('fork'));
     f.type = 'button';
     f.title = _t('Pokračovat v kopii (původní sezení zůstane beze změny)');
     f.setAttribute('aria-label', _t('Pokračovat v kopii sezení {0}', title));
@@ -541,12 +729,47 @@ function markCurrentSession() {
   $('#foot-session').textContent = S.sessionId ? _t('sezení {0}', S.sessionId.slice(0, 8)) : _t('Nové sezení');
 }
 
+/* ---------- Potvrzení: vlastní dialog místo confirm() – akční popisky, vzhled i jazyk aplikace ---------- */
+/**
+ * @param {{title: string, body?: string|string[], list?: string[], ok: string, cancel?: string, danger?: boolean}} o
+ * @returns {Promise<boolean>} true = potvrzeno; Zrušit, Esc i zavření = false. Fokus začíná na bezpečné volbě.
+ */
+function confirmDialog({ title, body, list, ok, cancel = _t('Zrušit'), danger = false }) {
+  const d = $('#confirmdlg');
+  if (d.open) return Promise.resolve(false);
+  $('#confirm-title').textContent = title;
+  const b = $('#confirm-body');
+  b.textContent = '';
+  for (const p of [].concat(body || [])) b.appendChild(el('p', null, p));
+  if (list && list.length) { const ul = el('ul', 'confirm-list'); for (const x of list) ul.appendChild(el('li', null, x)); b.appendChild(ul); }
+  const okBtn = $('#confirm-ok'), cancelBtn = $('#confirm-cancel');
+  okBtn.textContent = ok;
+  cancelBtn.textContent = cancel;
+  okBtn.className = 'btn ' + (danger ? 'btn-danger' : 'btn-accent');
+  return new Promise((resolve) => {
+    // Výsledek až po události „close“ (přichází asynchronně): kdyby volající hned otevřel další potvrzení,
+    // pozdní „close“ tohoto dialogu by jinak zavřel ten nový.
+    const done = (v) => {
+      okBtn.onclick = cancelBtn.onclick = d.onclose = d.onkeydown = null;
+      if (d.open) { d.addEventListener('close', () => resolve(v), { once: true }); d.close(); } else resolve(v);
+    };
+    okBtn.onclick = () => done(true);
+    cancelBtn.onclick = () => done(false);
+    d.onclose = () => done(false);
+    // Esc zavře jen tento dialog: bez toho by Chrome mohl zavřít i dialog pod ním (Nastavení) – sdružuje dialogy otevřené bez kliknutí mezi nimi.
+    d.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } };
+    d.showModal();
+    cancelBtn.focus();
+  });
+}
+
 /** Přepnutí účtu/projektu/sezení: fronta patří k aktuálnímu sezení → po potvrzení se zahodí. */
-function leaveContext() {
+async function leaveContext() {
   if (!S.queue.length) return true;
   const n = S.queue.length;
   const what = ACD_LANG === 'en' ? `${n} ${n === 1 ? 'message' : 'messages'}` : plural(n, 'čeká 1 zpráva', `čekají ${n} zprávy`, `čeká ${n} zpráv`);
-  if (!confirm(_t('Ve frontě {0} pro toto sezení. Při přepnutí se fronta zahodí. Pokračovat?', what))) return false;
+  if (!(await confirmDialog({ title: _t('Zahodit frontu?'), body: _t('Ve frontě {0} pro toto sezení. Při přepnutí se fronta zahodí.', what),
+    ok: _t('Zahodit frontu a přepnout'), cancel: _t('Zůstat'), danger: true }))) return false;
   S.queue.clear();
   S.queueEdit = null;
   S.queueWaitingEdit = false;
@@ -554,8 +777,10 @@ function leaveContext() {
   return true;
 }
 
-function newSession() {
-  if (S.run || !leaveContext()) return;
+async function newSession() {
+  if (S.run || (S.queue.length && !(await leaveContext()))) return; // bez fronty bez await – zbytek proběhne hned
+  S.openSeq++; // případné načítání jiného sezení už nic nevykreslí
+  setStatus('');
   if (!DR.skip) saveDraft();
   DR.skip = false;
   cancelContinue();
@@ -573,8 +798,45 @@ function newSession() {
   $('#prompt').focus();
 }
 
+/* Historie sezení: do chatu se hned vykreslí jen posledních HIST_SHOWN položek (velká sezení by zdržela okno),
+   starší se doplní tlačítkem „Zobrazit starší“ – nebo samy při hledání (Ctrl+F), aby hledání vidělo všechno. */
+const HIST_SHOWN = 40;
+const HIST = { older: null, box: null };
+/** Položky historie → uzly v kontejneru (DocumentFragment): bez posunu a přepočtu rozvržení po každé položce. */
+function buildHistory(items, into) {
+  let tools = null;
+  for (const it of items) {
+    if (it.role === 'tool') {
+      if (!tools) { tools = el('div', 'msg msg--note'); tools.dataset.names = ''; into.appendChild(tools); }
+      tools.dataset.names += (tools.dataset.names ? ', ' : '') + it.name;
+      tools.textContent = _t('Nástroje: {0}', tools.dataset.names);
+      continue;
+    }
+    tools = null;
+    if (it.role === 'user') { const b = userBubble(it.text); attachUuid(b, it.uuid); into.appendChild(b); }
+    else {
+      const m = claudeBubble();
+      into.appendChild(m.node);
+      setClaudeText(m, it.text, true);
+    }
+  }
+}
+function showOlderHistory(silent) {
+  if (!HIST.older || !HIST.box) return;
+  const c = chat(), older = HIST.older, box = HIST.box;
+  HIST.older = null;
+  HIST.box = null;
+  const below = c.scrollHeight - c.scrollTop; // zůstat na stejném místě, i když se nad ním přidá obsah
+  const frag = document.createDocumentFragment();
+  buildHistory(older, frag);
+  box.replaceWith(frag);
+  c.scrollTop = c.scrollHeight - below;
+  if (!silent) announce(_t('Starší zprávy zobrazeny.'));
+}
+
 async function openSession(id) {
-  if (S.run || !leaveContext()) return;
+  if (S.run || (S.queue.length && !(await leaveContext()))) return; // bez fronty bez await – zbytek proběhne hned
+  const seq = ++S.openSeq;
   saveDraft();
   cancelContinue();
   S.sessionId = id;
@@ -591,27 +853,25 @@ async function openSession(id) {
   setStatus(_t('Načítám sezení…'), true);
   try {
     const items = await apiJson(`/api/sessions/${encodeURIComponent(id)}?account=${encodeURIComponent(S.account)}&project=${encodeURIComponent(S.project)}`);
+    if (seq !== S.openSeq) return; // mezitím se otevřelo jiné sezení
     P.sessionPrompts = items.filter((it) => it.role === 'user').map((it) => it.text).slice(-30);
-    let tools = null;
-    for (const it of items) {
-      if (it.role === 'tool') {
-        if (!tools) { tools = append(el('div', 'msg msg--note')); tools.dataset.names = ''; }
-        tools.dataset.names += (tools.dataset.names ? ', ' : '') + it.name;
-        tools.textContent = _t('Nástroje: {0}', tools.dataset.names);
-        continue;
-      }
-      tools = null;
-      if (it.role === 'user') attachUuid(append(userBubble(it.text)), it.uuid);
-      else {
-        const m = claudeBubble();
-        append(m.node);
-        setClaudeText(m, it.text, true);
-      }
+    const cut = Math.max(0, items.length - HIST_SHOWN);
+    const frag = document.createDocumentFragment();
+    if (cut) {
+      HIST.older = items.slice(0, cut);
+      const n = HIST.older.filter((it) => it.role !== 'tool').length;
+      HIST.box = el('div', 'msg msg--note');
+      HIST.box.appendChild(button(_t('Zobrazit starší ({0})', n), 'btn-ghost btn-small', () => showOlderHistory()));
+      frag.appendChild(HIST.box);
     }
-    append(el('div', 'msg msg--note', _t('Pokračujte další zprávou.')), true);
+    buildHistory(items.slice(cut), frag);
+    $('#empty').hidden = true;
+    chat().appendChild(frag);
+    append(el('div', 'msg msg--note', _t('Pokračujte další zprávou.')), true); // posun dolů jednou, až na konci
     restoreProgress(id);
     setStatus('');
   } catch (e) {
+    if (seq !== S.openSeq) return;
     setStatus('');
     showError(_t('Sezení nelze načíst'), e.message);
   }
@@ -620,7 +880,7 @@ async function openSession(id) {
 /** @returns {Promise<boolean>} zda se účet opravdu přepnul */
 async function switchAccount(id) {
   if (S.run || id === S.account) return false;
-  if (!leaveContext()) { renderAccounts(); return false; }
+  if (S.queue.length && !(await leaveContext())) { renderAccounts(); return false; }
   saveDraft();
   DR.skip = true;
   discardPending();
@@ -628,7 +888,7 @@ async function switchAccount(id) {
   loadRunOpts();
   applyAccent();
   renderAccounts();
-  newSession();
+  await newSession();
   await loadSessions();
   return true;
 }
@@ -636,14 +896,14 @@ async function switchAccount(id) {
 async function switchProject(id) {
   CMDLOAD.p = null;
   if (S.run || id === S.project) return;
-  if (!leaveContext()) { $('#project').value = S.project; return; }
+  if (S.queue.length && !(await leaveContext())) { $('#project').value = S.project; return; }
   saveDraft();
   DR.skip = true;
   discardPending();
   S.project = id;
   GC.items = [];
   renderCommentBar();
-  newSession();
+  await newSession();
   await Promise.all([loadSessions(), loadGit()]);
 }
 
@@ -1135,7 +1395,7 @@ function paletteActions() {
     ...PRESETS.filter((x) => !x.model || S.models.some((m) => m.id === x.model))
       .map((p) => ({ label: _t('Model: {0}', p.label), meta: `${modelLabel(p.model)} · ${p.effort || _t('výchozí')}`, run: () => setRunOpts(p.model, p.effort) })),
     { label: _t('Přiložit soubory'), run: () => $('#file-input').click() },
-    { label: _t('Změny v gitu'), meta: _t('komentáře k řádkům'), run: () => openGit() },
+    { label: _t('Změny v projektu'), meta: _t('git, komentáře k řádkům'), run: () => openGit() },
     { label: _t('Přehled sezení'), meta: _t('soubory, úkoly, agenti, MCP'), run: () => openOverview() },
     { label: _t('Režim Úpravy'), meta: _t('úpravy souborů bez ptaní, příkazy se ptají'), run: () => setMode('acceptEdits') },
     { label: _t('Otázka bokem'), meta: _t('nezapíše se do sezení'), run: () => openSide() },
@@ -1149,8 +1409,8 @@ function paletteActions() {
     { label: _t('Hledat v konverzaci'), meta: 'Ctrl+F', run: () => openFind() },
     { label: _t('Soubory projektu'), meta: _t('hledání a náhled'), run: () => openFiles() },
     { label: _t('Nastavení'), run: () => openSettings() },
-    { label: _t('Statistiky a limit účtu'), run: () => openStats() },
-    { label: _t('Statistiky v čase'), meta: _t('grafy, CSV'), run: () => { openStats(); selectStatsTab(true); } },
+    { label: _t('Statistiky'), meta: _t('tokeny, cena, limit účtu'), run: () => openStats() },
+    { label: _t('Statistiky – historie'), meta: _t('grafy, CSV'), run: () => { openStats(); selectStatsTab(true); } },
     { label: document.fullscreenElement ? _t('Ukončit celou obrazovku') : _t('Celá obrazovka'), run: () => toggleFullscreen() },
     ...[['dark', _t('Tmavý')], ['light', _t('Světlý')], ['system', _t('Podle systému')]].map(([v, l]) =>
       ({ label: _t('Motiv: {0}', l), run: () => window.acdTheme && window.acdTheme.set(v) })),
@@ -1201,11 +1461,15 @@ function renderPalette() {
   const groups = buildPalette($('#palette-input').value);
   P.items = [];
   for (const [title, items] of groups) {
-    const g = el('li', 'palette-group', title);
-    g.setAttribute('role', 'presentation');
-    ul.appendChild(g);
+    const grp = el('div');
+    grp.setAttribute('role', 'group');
+    const g = el('div', 'palette-group', title);
+    g.id = `pal-group-${ul.children.length}`;
+    grp.setAttribute('aria-labelledby', g.id);
+    grp.appendChild(g);
+    ul.appendChild(grp);
     for (const it of items) {
-      const li = el('li', 'palette-item');
+      const li = el('div', 'palette-item');
       li.id = `pal-${P.items.length}`;
       li.setAttribute('role', 'option');
       li.dataset.kind = it.kind;
@@ -1214,16 +1478,17 @@ function renderPalette() {
       const idx = P.items.length;
       li.addEventListener('mousemove', () => { if (P.sel !== idx) { P.sel = idx; markPalette(); } });
       li.addEventListener('click', () => { P.sel = idx; runPalette(); });
-      ul.appendChild(li);
+      grp.appendChild(li);
       P.items.push({ ...it, node: li });
     }
   }
   if (!P.items.length) {
-    const e = el('li', 'palette-empty', knownCommands().length || $('#palette-input').value ? _t('Nic nenalezeno.') : _t('Nic nenalezeno. Příkazy se objeví po prvním běhu v tomto projektu.'));
+    const e = el('div', 'palette-empty', knownCommands().length || $('#palette-input').value ? _t('Nic nenalezeno.') : _t('Nic nenalezeno. Příkazy se objeví po prvním běhu v tomto projektu.'));
     e.setAttribute('role', 'presentation');
     ul.appendChild(e);
   }
   P.sel = Math.min(P.sel, Math.max(0, P.items.length - 1));
+  $('#palette-input').setAttribute('aria-expanded', String(P.items.length > 0));
   markPalette();
 }
 
@@ -1268,7 +1533,7 @@ function setupPalette() {
 }
 
 /* ---------- Git přehled (jen pro čtení) ---------- */
-const GIT_CODES = { M: _t('změněno'), A: _t('přidáno'), D: _t('smazáno'), R: _t('přejmenováno'), C: _t('zkopírováno'), T: _t('změna typu'), U: 'konflikt', '?': _t('nový') };
+const GIT_CODES = { M: _t('změněno'), A: _t('přidáno'), D: _t('smazáno'), R: _t('přejmenováno'), C: _t('zkopírováno'), T: _t('změna typu'), U: _t('konflikt'), '?': _t('nový') };
 const G = { files: null, sel: null, seq: 0 };
 
 async function openGit() {
@@ -1417,7 +1682,8 @@ function renderCommentBar() {
     let badge = b.querySelector('.git-ccount');
     if (!k) { if (badge) badge.remove(); continue; }
     if (!badge) { badge = el('span', 'git-ccount'); badge.setAttribute('aria-hidden', 'true'); b.appendChild(badge); }
-    badge.textContent = `💬 ${k}`;
+    badge.textContent = '';
+    badge.append(icon('comment'), ` ${k}`);
   }
 }
 
@@ -1497,9 +1763,10 @@ function setupGitComments() {
     if ($('#git-diff .diff-form')) { e.preventDefault(); closeCommentForm(); }
   });
   $('#git-comments-send').addEventListener('click', sendComments);
-  $('#git-comments-clear').addEventListener('click', () => {
+  $('#git-comments-clear').addEventListener('click', async () => {
     const n = GC.items.length;
-    if (!n || !confirm(_t('Zahodit {0} {1}?', n, plural(n, 'komentář', 'komentáře', 'komentářů')))) return;
+    if (!n || !(await confirmDialog({ title: _t('Zahodit {0} {1}?', n, plural(n, 'komentář', 'komentáře', 'komentářů')),
+      body: _t('Komentáře ještě nebyly odeslány Claudovi.'), ok: _t('Zahodit komentáře'), cancel: _t('Ponechat'), danger: true }))) return;
     GC.items = [];
     renderLineComments();
     renderCommentBar();
@@ -1686,6 +1953,19 @@ function renderSettingsProjects(view) {
     main.appendChild(el('span', 'set-item-path', p.path));
     li.appendChild(main);
     if (p.id === S.project) li.appendChild(el('span', 'set-badge', _t('otevřený')));
+    const st = S.projects.find((x) => x.id === p.id);
+    if (st && !st.exists) {
+      main.appendChild(el('span', 'set-item-path set-item-err', _t('Složka neexistuje (přesunutá, přejmenovaná nebo smazaná).')));
+      li.appendChild(el('span', 'set-badge set-badge--bad', _t('chybí')));
+      li.appendChild(button(_t('Opravit cestu'), 'btn-ghost btn-small', () => {
+        // Cesta jde jen přidat znovu: formulář se předvyplní názvem, stará položka se pak odebere.
+        $('#set-add-label').value = p.label;
+        const path = $('#set-add-path');
+        path.value = '';
+        path.focus();
+        setMsg(_t('Zadejte novou cestu ke složce a přidejte projekt. Starou položku „{0}“ pak odeberte.', p.label));
+      }));
+    }
     if (p.id === view.defaultProject) li.appendChild(el('span', 'set-badge', _t('výchozí')));
     else {
       const d = button(_t('Nastavit jako výchozí'), 'btn-ghost btn-small', () => setDefaultProject(p));
@@ -1726,8 +2006,9 @@ function startRename(li, p) {
 
 async function removeProject(p) {
   const current = p.id === S.project;
-  if (!confirm(_t('Odebrat projekt „{0}“ ze seznamu?\n\nSložka ani sezení se nesmažou, jen zmizí z aplikace.', p.label))) return;
-  if (current && !leaveContext()) return;
+  if (!(await confirmDialog({ title: _t('Odebrat projekt „{0}“ ze seznamu?', p.label),
+    body: _t('Složka ani sezení se nesmažou, projekt jen zmizí z aplikace.'), ok: _t('Odebrat projekt'), danger: true }))) return;
+  if (current && !(await leaveContext())) return;
   await changeProject('DELETE', p.id, undefined, _t('Projekt „{0}“ odebrán.', p.label));
 }
 
@@ -1762,17 +2043,60 @@ async function addProjectSubmit(e) {
 }
 
 /** Jazyk rozhraní: uložit a okno znovu načíst (klíč se do adresy vrátí jen na okamžik, jako při spuštění). */
-function changeLanguage(lang) {
+async function changeLanguage(lang) {
   const back = () => { for (const i of document.querySelectorAll('input[name="lang"]')) i.checked = i.value === ACD_LANG; };
   if (lang === ACD_LANG) return;
   if (S.run) { setMsg(_t('Jazyk jde změnit, až Claude doběhne.'), 'err'); back(); return; }
-  if ((S.queue.length || S.pending.length) && !confirm(_t('Fronta a nepoužité přílohy se při změně jazyka zahodí. Pokračovat?'))) { back(); return; }
+  if ((S.queue.length || S.pending.length) && !(await confirmDialog({ title: _t('Změnit jazyk?'),
+    body: _t('Fronta a nepoužité přílohy se při změně jazyka zahodí. Rozepsaný text zůstane.'), ok: _t('Změnit jazyk'), danger: true }))) { back(); return; }
   saveDraft();
   S.queue.clear();
   discardPending();
   acdI18n.setLang(lang);
+  reloadWindow();
+}
+
+/** Znovunačtení okna: klíč se do adresy vrátí jen na okamžik (po načtení se z ní zase odstraní), jinak by okno přišlo o přístup. */
+function reloadWindow() {
+  saveDraft();
   location.replace(`${location.pathname}#t=${S.token}`);
   location.reload();
+}
+/** F5, Ctrl+R, Ctrl+Shift+R, Cmd+R: bez tohoto by obnovení stránky okno zneplatnilo (klíč není v adrese ani v úložišti). */
+function setupReloadKeys() {
+  document.addEventListener('keydown', (e) => {
+    const k = (e.key || '').toLowerCase();
+    if (k === 'f5' || ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'r')) { e.preventDefault(); reloadWindow(); }
+  }, true);
+}
+
+/** Esc zastaví běh, když nic jiného Esc nepoužívá: prázdné pole, fokus v poli (nebo nikde), žádný dialog, našeptávač ani hledání. */
+function setupEscStop() {
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (!S.run || $('#prompt').value !== '') return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a !== $('#prompt')) return;
+    if (document.querySelector('dialog[open]') || slashOpen() || !$('#find').hidden || $('#runopts').open) return;
+    e.preventDefault();
+    stop();
+  }, true); // zachytávací fáze: našeptávač v poli by se jinak zavřel dřív, než se dozvíme, že byl otevřený
+}
+
+/** Neodchycená chyba v příslibu: nenápadná zpráva (nejvýš jednou za 5 s), ať okno nevypadá živé, když něco selhalo. */
+function setupRejectionNotice() {
+  let last = 0;
+  window.addEventListener('unhandledrejection', (ev) => {
+    const r = ev.reason;
+    if (r && r.name === 'AbortError') return;
+    console.error(r);
+    const now = Date.now();
+    if (now - last < 5000) return;
+    last = now;
+    const text = _t('Něco se nepovedlo na pozadí: {0}', (r && r.message) || String(r || '')).slice(0, 200);
+    announce(text);
+    if (!S.run) { setStatus(text); setTimeout(() => { if ($('#status').textContent === text) setStatus(''); }, 8000); }
+  });
 }
 
 function renderThemeChoice() {
@@ -1801,6 +2125,8 @@ function setupSettings() {
   $('#settings').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }); // klik na pozadí
   $('#set-add').addEventListener('submit', addProjectSubmit);
   $('#set-add-account').addEventListener('submit', addAccountSubmit);
+  $('#acc-color').addEventListener('input', renderAccentPreview);
+  renderAccentPreview();
   $('#set-fullscreen').addEventListener('click', toggleFullscreen);
   $('#set-theme').addEventListener('change', (e) => { if (window.acdTheme) window.acdTheme.set(e.target.value); });
   for (const i of document.querySelectorAll('input[name="lang"]')) i.checked = i.value === ACD_LANG;
@@ -1841,7 +2167,7 @@ function showBanner(kind, html, actions) {
   b.appendChild(t);
   for (const a of actions || []) b.appendChild(a);
   b.hidden = false;
-  announce(t.textContent.slice(0, 300) + (actions && actions.length ? _t(' Možnosti jsou nad konverzací.') : ''));
+  announce(t.textContent.slice(0, 300) + (actions && actions.length ? _t(' Možnosti jsou nad konverzací.') : ''), kind === 'err' ? 'assertive' : 'polite');
 }
 function button(text, cls, onClick) {
   const b = el('button', 'btn ' + cls, text);
@@ -1867,6 +2193,7 @@ function showLimit(accountId, resetsAt, detail) {
     actions.push(button(_t('Nepokračovat automaticky'), 'btn-ghost', () => { cancelContinue(); showLimit(accountId, resetsAt, detail); announce(_t('Automatické pokračování zrušeno.')); }));
   } else if (!autoOn()) parts.push(el('div', null, _t('Automatické pokračování po obnovení je vypnuté (Nastavení → Zprávy a práce).')));
   if (other) {
+    if (S.sessionId) parts.push(el('div', null, _t('Začne nové sezení bez předchozí konverzace.')));
     actions.push(button(_t('Přepnout na {0} a poslat znovu', other.label), 'btn-accent', async () => {
       const prompt = S.lastPrompt;
       if (await switchAccount(other.id) && prompt) { $('#prompt').value = prompt; send(); }
@@ -1876,12 +2203,30 @@ function showLimit(accountId, resetsAt, detail) {
   showBanner('err', parts, actions);
 }
 
+/** Tlačítko k vysvětlené chybě (AcdUtil.explainError → action). */
+function errorAction(action) {
+  if (action === 'login') return button(_t('Jak se přihlásit'), 'btn-ghost btn-small', () => openLoginHelp(S.account));
+  if (action === 'model') return button(_t('Vybrat jiný model'), 'btn-ghost btn-small', () => { $('#runopts').open = true; $('#model').focus(); });
+  if (action === 'new') return button(_t('Nové sezení'), 'btn-ghost btn-small', () => newSession());
+  if (action === 'restart') return button(_t('Zavřít okno'), 'btn-ghost btn-small', () => window.close());
+  return null;
+}
 function showError(title, detail) {
   const box = el('div', 'msg msg--error');
   box.appendChild(el('div', 'eyebrow', title));
-  if (detail) box.appendChild(el('pre', null, detail));
+  // Známá chyba (chybějící CLI, odhlášení, model, síť…): česká věta, co dělat, tlačítko; surový text pod „Podrobnosti“.
+  const ex = detail ? AcdUtil.explainError(detail) : null;
+  if (ex) {
+    box.appendChild(el('p', 'err-text', ex.text));
+    box.appendChild(el('p', 'err-hint', ex.hint));
+    const act = errorAction(ex.action);
+    if (act) box.appendChild(act);
+    const more = el('details', 'err-more');
+    more.append(el('summary', null, _t('Podrobnosti')), el('pre', null, detail));
+    box.appendChild(more);
+  } else if (detail) box.appendChild(el('pre', null, detail));
   append(box, true);
-  announce(`${title}${detail ? ': ' + detail.slice(0, 200) : ''}`);
+  announce(`${title}: ${ex ? ex.text + ' ' + ex.hint : (detail || '').slice(0, 200)}`, 'assertive');
 }
 
 /* ---------- Odpověď Claude: Markdown + tlačítko Kopírovat ---------- */
@@ -2040,7 +2385,7 @@ function showPlanCard(markdown, title, raw) {
   const box = el('div', 'plan');
   box.setAttribute('role', 'group'); // skupina, ne orientační bod – karet může být víc
   box.setAttribute('aria-label', title || _t('Plán'));
-  box.appendChild(el('div', 'eyebrow', title || _t('Plán')));
+  box.appendChild(el('h3', 'eyebrow', title || _t('Plán')));
   if (markdown) {
     const body = el('div', 'md');
     renderMd(body, markdown, true);
@@ -2048,8 +2393,8 @@ function showPlanCard(markdown, title, raw) {
   }
   const actions = el('div', 'plan-actions');
   const approve = button(_t('Schválit plán'), 'btn-accent', () => approvePlan(approve));
-  const review = button(_t('Připomínkovat'), 'btn-ghost', () => planComments(box, markdown || raw));
-  review.title = _t('Napsat připomínky k jednotlivým řádkům plánu');
+  const review = button(_t('Napsat připomínky k plánu'), 'btn-ghost', () => planComments(box, markdown || raw));
+  review.title = _t('Připomínky k jednotlivým řádkům – Claude plán přepracuje a nic nespustí');
   actions.append(approve, review, el('span', 'hint', _t('Schválení spustí plán v režimu Auto ve stejném sezení.')));
   box.appendChild(actions);
   append(box, true);
@@ -2104,7 +2449,7 @@ function showPermissionCard(ev, run) {
   const typing = isTyping();
   if (!typing) once.focus({ preventScroll: true });
   announce(_t('Claude žádá o svolení: {0}{1}.', ev.displayName || ev.toolName, detail ? ' – ' + String(detail).slice(0, 160) : '')
-    + (typing ? _t(' Karta je v konverzaci, najdete ji i v Příkazech (Ctrl+K).') : ''));
+    + (typing ? _t(' Karta je v konverzaci, najdete ji i v Příkazech (Ctrl+K).') : ''), 'assertive');
   run.pendingPermissions = (run.pendingPermissions || 0) + 1;
   setStatus(_t('Claude čeká na vaše svolení…'), true);
   notify(_t('Claude žádá o svolení'), `${ev.displayName || ev.toolName}: ${detail || ''}`, 'plan');
@@ -2125,7 +2470,7 @@ function resolvePermissionCard(box, decision, errorText) {
   const p = el('p', 'perm-result', PERM_RESULT[decision] || decision);
   p.dataset.decision = decision;
   box.appendChild(p);
-  if (decision === 'timeout') announce(PERM_RESULT.timeout);
+  if (decision === 'timeout') announce(PERM_RESULT.timeout, 'assertive');
 }
 
 function approvePlan(btn) {
@@ -2150,11 +2495,24 @@ function setRunning(on) {
   $('#stop').hidden = !on;
   $('#prompt').disabled = false;
   $('#prompt').placeholder = on ? _t('Ctrl+Enter = poslat hned do běžící práce, Ctrl+Shift+Enter = do fronty')
-    : _t('Napište zprávu… (Ctrl+Enter odešle)');
+    : _t('Napište zprávu… (Ctrl+Enter odešle, / nabídne příkazy, @ soubory)');
   $('#new-session').disabled = on;
   renderAccounts();
   renderProjects();
   renderQueue();
+}
+
+/** Odeslání se nepovedlo: text i přílohy zpět (pole se přepíše jen když je prázdné), ať se nic neztratí. */
+function restoreInput(prompt, files) {
+  const ta = $('#prompt');
+  const auto = files.length && prompt === DEFAULT_ATTACH_TEXT; // text, který jste nepsali
+  if (!ta.value.trim() && !auto && prompt !== APPROVE_PROMPT) ta.value = prompt;
+  const have = new Set(S.pending.map((a) => a.id));
+  const back = files.filter((f) => !have.has(f.id)).map((f) => ({ ...f, key: ++attachSeq, status: 'ok', thumb: null }));
+  if (back.length) S.pending = [...back, ...S.pending].slice(0, ATTACH_MAX);
+  renderAttachments();
+  autoGrow();
+  saveDraft();
 }
 
 /**
@@ -2162,6 +2520,13 @@ function setRunning(on) {
  * 'queue' = do fronty (odešle se po dokončení).
  */
 function send(target = 'now') {
+  if (!S.run && sendBlock()) { // účet/projekt nejde použít: text zůstane v poli, poznámka pod ním řekne proč
+    renderSendBlock();
+    const n = $('#composer-block');
+    announce(n.firstChild.textContent, 'assertive');
+    n.querySelector('button')?.focus();
+    return;
+  }
   setTimeout(() => { saveDraft(); autoGrow(); }, 0); // odeslaný text už není koncept
   const ta = $('#prompt');
   if (S.pending.some((a) => a.status === 'uploading')) { S.attachNotice = _t('Počkejte, až se přílohy nahrají.'); renderAttachments(); return; }
@@ -2189,6 +2554,7 @@ async function injectNow(run, prompt, files) {
     res = await api(`/api/runs/${run.runId}/message`, { method: 'POST', body: { prompt, attachments: files.map((f) => f.id) } });
   } catch (e) {
     showError(_t('Zprávu se nepodařilo poslat'), e.message);
+    restoreInput(prompt, files);
     return;
   }
   if (res.status === 409 || res.status === 404) {
@@ -2204,6 +2570,7 @@ async function injectNow(run, prompt, files) {
     let msg = `HTTP ${res.status}`;
     try { msg = _tr((await res.json()).error) || msg; } catch { }
     showError(_t('Zprávu se nepodařilo poslat'), msg);
+    restoreInput(prompt, files);
     return;
   }
   const bubble = userBubble(prompt, files);
@@ -2228,7 +2595,7 @@ function userBubble(text, files) {
   box.setAttribute('aria-label', _t('Vaše zpráva'));
   if (names.length) {
     const list = el('div', 'msg-attachments');
-    for (const n of names) list.appendChild(el('span', 'msg-attachment', `📎 ${n}`));
+    for (const n of names) { const s = el('span', 'msg-attachment', ` ${n}`); s.prepend(icon('clip')); list.appendChild(s); }
     box.appendChild(list);
   }
   return box;
@@ -2244,7 +2611,7 @@ async function startRun(prompt, mode, files = [], opts = { model: S.model, effor
   const controller = new AbortController();
   const run = { runId: null, controller, mode, account: S.account, prompt, sawPlan: false, resultText: null,
     resultError: false, hadError: false, cwd: null, limitShown: false, outcome: null, sessionId: S.sessionId,
-    replays: 0, injectedBubbles: [], model: opts.model || '', effort: opts.effort || '', auto, bubble,
+    replays: 0, events: 0, sawExit: false, injectedBubbles: [], model: opts.model || '', effort: opts.effort || '', auto, bubble,
     fork: !!(S.forkNext && S.sessionId), chrome: chromeOn(),
     orchestration: Agents.ORCH_MODES.includes(opts.orchestration) ? opts.orchestration : currentOrch(), orchWorkers: null, workers: [] };
   if (S.forkNext) { S.forkNext = false; renderForkNote(); }
@@ -2266,27 +2633,25 @@ async function startRun(prompt, mode, files = [], opts = { model: S.model, effor
       try { msg = _tr((await res.json()).error) || msg; } catch { }
       throw new Error(msg);
     }
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let idx;
-      while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
-        for (const line of chunk.split('\n')) {
-          if (!line.startsWith('data: ')) continue;
-          let ev; try { ev = JSON.parse(line.slice(6)); } catch { continue; }
-          handleEvent(ev, run, state);
-        }
-      }
-    }
+    await readSse(res, (ev) => {
+      run.events++;
+      if (ev.type === 'exit') run.sawExit = true;
+      try { handleEvent(ev, run, state); } catch (err) { console.error('Událost běhu se nepodařilo zobrazit', ev.type, err); }
+    });
+    // Proud skončil bez události „exit“ → spojení se přerušilo, běh nemusel doběhnout.
+    if (!run.sawExit && !controller.signal.aborted) throw new Error(_t('Server přestal posílat data.'));
   } catch (e) {
-    if (e.name !== 'AbortError') showError(_t('Běh se nepodařilo spustit'), e.message);
-    run.outcome ??= e.name === 'AbortError' ? 'stopped' : 'error';
+    const aborted = e.name === 'AbortError' || controller.signal.aborted;
+    if (!aborted) {
+      if (!run.events) {
+        showError(_t('Běh se nepodařilo spustit'), e.message);
+        if (!auto) restoreInput(prompt, files); // nic se neodeslalo – text a přílohy zpět do pole
+      } else showStreamLost(e.message);
+    }
+    else if (run.stopForced) append(el('div', 'msg msg--note', _t('Zastaveno.')));
+    run.outcome ??= aborted ? 'stopped' : 'error';
   } finally {
+    clearTimeout(run.stopTimer);
     S.run = null;
     setRunning(false);
     if (!$('#status').textContent.startsWith(_t('Hotovo')) && !$('#status').textContent.startsWith(_t('Zastaveno'))) setStatus('');
@@ -2409,7 +2774,7 @@ function renderAttachments() {
     info.append(el('span', 'attach-name', a.name),
       el('span', 'attach-meta', a.status === 'uploading' ? _t('nahrávám…') : a.status === 'error' ? _tr(a.error) : `${a.type || '?'} • ${fmtSize(a.size)}`));
     chip.appendChild(info);
-    chip.appendChild(iconButton('✕', _t('Odebrat přílohu {0}', a.name), () => {
+    chip.appendChild(iconButton('close', _t('Odebrat přílohu {0}', a.name), () => {
       S.pending = S.pending.filter((x) => x !== a);
       deleteAttachment(a.id);
       S.attachNotice = null;
@@ -2457,7 +2822,7 @@ async function ensureAtFiles() {
   if (AT.loading) return false;
   AT.loading = true;
   try { const r = await apiJson(`/api/projects/${encodeURIComponent(S.project)}/files`); AT.files = r.files; }
-  catch { AT.files = []; }
+  catch { AT.files = []; if (!S.run) setStatus(_t('Seznam souborů projektu se nepodařilo načíst.')); }
   finally { AT.project = S.project; AT.at = Date.now(); AT.loading = false; }
   return true;
 }
@@ -2585,8 +2950,34 @@ function listKeydown(e) {
   ta.setSelectionRange(r.caret, r.caret);
 }
 
-function iconButton(text, label, onClick, disabled) {
-  const b = button(text, 'btn-ghost btn-icon', onClick);
+/* Ikony (UI-006): malé SVG kreslené barvou textu – znaky Unicode se v různých fontech vykreslovaly nejednotně (i jako emoji). */
+const ICONS = {
+  up: 'M12 19V5M5 12l7-7 7 7',
+  down: 'M12 5v14M5 12l7 7 7-7',
+  edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+  back: 'M9 10l-5 5 5 5M20 4v7a4 4 0 0 1-4 4H4',
+  close: 'M18 6 6 18M6 6l12 12',
+  fork: 'M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V3M12 12v9',
+  rewind: 'M3 7v6h6M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13',
+  comment: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z',
+  clip: 'M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5',
+};
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'ico');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', ICONS[name]);
+  svg.appendChild(p);
+  return svg;
+}
+/** Tlačítko s ikonou: name z ICONS (jinak text). Popisek pro čtečku i tooltip. */
+function iconButton(name, label, onClick, disabled) {
+  const b = button(ICONS[name] ? '' : name, 'btn-ghost btn-icon', onClick);
+  if (ICONS[name]) b.appendChild(icon(name));
   b.setAttribute('aria-label', label);
   b.title = label;
   b.disabled = !!disabled;
@@ -2682,7 +3073,7 @@ function renderQueue() {
     });
     li.prepend(handle);
     const txt = el('span', 'queue-text', it.prompt);
-    if (it.attachments.length) txt.appendChild(el('span', 'queue-files', ` 📎 ${it.attachments.length}`));
+    if (it.attachments.length) { const f = el('span', 'queue-files', ` ${it.attachments.length}`); f.prepend(' ', icon('clip')); txt.appendChild(f); }
     li.appendChild(txt);
     const tools = el('span', 'queue-tools');
     const tool = (text, action, label, onClick, disabled) => {
@@ -2691,10 +3082,10 @@ function renderQueue() {
       return b;
     };
     tools.append(
-      tool('↑', 'up', _t('Posunout zprávu {0} výš', idx + 1), () => { q.move(it.id, -1); renderQueue(); }, idx === 0),
-      tool('↓', 'down', _t('Posunout zprávu {0} níž', idx + 1), () => { q.move(it.id, 1); renderQueue(); }, idx === q.length - 1),
-      tool('✎', 'edit', _t('Upravit zprávu {0}', idx + 1), () => { S.queueEdit = it.id; renderQueue(); }),
-      tool('↩', 'back', _t('Vrátit zprávu {0} do pole pro psaní', idx + 1), () => {
+      tool('up', 'up', _t('Posunout zprávu {0} výš', idx + 1), () => { q.move(it.id, -1); renderQueue(); }, idx === 0),
+      tool('down', 'down', _t('Posunout zprávu {0} níž', idx + 1), () => { q.move(it.id, 1); renderQueue(); }, idx === q.length - 1),
+      tool('edit', 'edit', _t('Upravit zprávu {0}', idx + 1), () => { S.queueEdit = it.id; renderQueue(); }),
+      tool('back', 'back', _t('Vrátit zprávu {0} do pole pro psaní', idx + 1), () => {
         const ta = $('#prompt');
         ta.value = ta.value.trim() ? `${ta.value.replace(/\s+$/, '')}\n\n${it.prompt}` : it.prompt;
         for (const f of it.attachments) if (!S.pending.some((x) => x.id === f.id)) S.pending.push({ ...f, status: 'ok' });
@@ -2706,7 +3097,7 @@ function renderQueue() {
         saveDraft();
         announce(_t('Zpráva vrácena do pole pro psaní.'));
       }),
-      tool('✕', 'remove', _t('Odebrat zprávu {0}', idx + 1), () => {
+      tool('close', 'remove', _t('Odebrat zprávu {0}', idx + 1), () => {
         // Po smazání zůstat na sousední zprávě (další, jinak předchozí).
         const neighbour = q.items[idx + 1] ?? q.items[idx - 1];
         S.queueFocus = neighbour ? { id: neighbour.id, action: 'remove' } : null;
@@ -2739,15 +3130,34 @@ function textBlock(state, messageId, index) {
   if (!b) {
     const m = claudeBubble();
     append(m.node);
-    b = { node: m.node, body: m.body, raw: '', messageId, pending: false };
+    b = { node: m.node, body: m.body, raw: '', messageId, pending: false, timer: null, renderedAt: 0 };
     state.msgBlocks.set(key, b);
   }
   return b;
 }
+/* Průběžné vykreslení streamované odpovědi: nejvýš jednou za STREAM_RENDER_MS (celý text se při každém vykreslení
+   znovu parsuje a čistí). Je-li v bublině označený text, vykreslení počká, až výběr zmizí (nebo odpověď skončí). */
+const STREAM_RENDER_MS = 120;
+const selectionIn = (node) => { const s = window.getSelection(); return !!s && !s.isCollapsed && s.rangeCount > 0 && node.contains(s.getRangeAt(0).commonAncestorContainer); };
 function scheduleRender(b) {
   if (b.pending) return;
   b.pending = true;
-  requestAnimationFrame(() => { b.pending = false; setClaudeText(b, b.raw, false, true); scrollDown(); });
+  b.timer = setTimeout(() => requestAnimationFrame(() => renderStreaming(b)), Math.max(0, STREAM_RENDER_MS - (performance.now() - (b.renderedAt || 0))));
+}
+function renderStreaming(b) {
+  if (!b.pending) return;
+  if (selectionIn(b.body)) { b.timer = setTimeout(() => renderStreaming(b), 250); return; }
+  b.pending = false;
+  b.renderedAt = performance.now();
+  setClaudeText(b, b.raw, false, true);
+  scrollDown();
+}
+/** Hned vykreslit rozepsaný text (konec odpovědi) – i přes výběr. */
+function flushRender(b) {
+  if (!b.pending) return;
+  clearTimeout(b.timer);
+  b.pending = false;
+  setClaudeText(b, b.raw, false, true);
 }
 
 function handleEvent(ev, run, state) {
@@ -2766,9 +3176,14 @@ function handleEvent(ev, run, state) {
       rememberCommands(ev);
       rememberMcp(ev, run);
       markCurrentSession();
-      $('#foot-model').textContent = `${ev.model || ''} • ${ev.permissionMode || ''}`
-        + (run.effort ? _t(' • effort {0} (požadováno)', run.effort) : '') + ` • v${ev.version || ''}`
-        + (run.warm ? _t(' • navázáno na běžící proces') : '') + mcpFoot(ev.mcpServers);
+      { // Patička: jen model (a selhání MCP); podrobnosti (režim, effort, verze, MCP) v title a v Přehledu sezení.
+        const fm = $('#foot-model');
+        const failed = Array.isArray(ev.mcpServers) ? ev.mcpServers.filter((s) => s.status === 'failed').length : 0;
+        fm.textContent = (ev.model || '') + (failed ? _t(' • MCP: {0} selhalo', failed) : '');
+        fm.title = `${ev.model || ''} • ${ev.permissionMode || ''}`
+          + (run.effort ? _t(' • effort {0} (požadováno)', run.effort) : '') + ` • v${ev.version || ''}`
+          + (run.warm ? _t(' • navázáno na běžící proces') : '') + mcpFoot(ev.mcpServers);
+      }
       setStatus(run.mode === 'plan' ? _t('Claude plánuje…') : _t('Claude pracuje…'), true);
       break;
     case 'text_delta': {
@@ -2817,6 +3232,8 @@ function handleEvent(ev, run, state) {
       }
       const [key, b] = target;
       state.finalized.add(key);
+      clearTimeout(b.timer);
+      b.pending = false;
       b.raw = ev.text || '';
       setClaudeText(b, b.raw, true);
       scrollDown();
@@ -2879,7 +3296,7 @@ function handleEvent(ev, run, state) {
       break;
     case 'plan':
       run.sawPlan = true;
-      showPlanCard(ev.content, _t('Plán ke schválení'));
+      showPlanCard(ev.content, _t('Plán čeká na schválení'));
       break;
     case 'result': {
       run.resultText = ev.result;
@@ -2908,6 +3325,7 @@ function handleEvent(ev, run, state) {
       break;
     }
     case 'exit':
+      for (const b of state.msgBlocks.values()) flushRender(b);
       for (const b of document.querySelectorAll('.perm:not([data-state="resolved"])')) resolvePermissionCard(b, ev.stopped ? 'deny' : 'timeout');
       for (const st of run.injectedBubbles.splice(0)) st.textContent = _t('Claude zprávu nestihl převzít – pošlete ji prosím znovu.');
       run.outcome = ev.stopped ? 'stopped' : run.limitShown ? 'limit'
@@ -2919,7 +3337,7 @@ function handleEvent(ev, run, state) {
         PR.stopped = ev.stopped ? _t('Zastaveno.') : run.limitShown ? _t('Přerušeno limitem účtu.') : _t('Claude skončil před koncem seznamu – pokračujte další zprávou.');
       renderProgress();
       // Plan bez souboru plánu → plán je text odpovědi.
-      if (run.mode === 'plan' && !run.sawPlan && !ev.stopped && !run.resultError && run.resultText) showPlanCard(null, _t('Plán je výše – schválit?'), run.resultText);
+      if (run.mode === 'plan' && !run.sawPlan && !ev.stopped && !run.resultError && run.resultText) showPlanCard(null, _t('Plán čeká na schválení (text plánu je výše)'), run.resultText);
       if (ev.kept) setTimeout(loadContext, 300);
       break;
     case 'error':
@@ -2933,9 +3351,37 @@ async function stop() {
   const run = S.run;
   if (!run) return;
   setStatus(_t('Zastavuji…'), true);
-  if (run.runId) {
-    try { await api(`/api/runs/${run.runId}/stop`, { method: 'POST' }); } catch { }
-  } else run.controller.abort();
+  if (!run.runId) { run.controller.abort(); return; }
+  // Když běh po ~5 s stále neskončil, přeruší se proud v prohlížeči (server při odpojení klienta běh zastaví).
+  // Opakované Esc / Zastavit lhůtu neodsouvá – zastavení už probíhá.
+  if (run.stopTimer) return;
+  run.stopTimer = setTimeout(() => { if (S.run === run) { run.stopForced = true; run.controller.abort(); } }, 5000);
+  try {
+    const res = await api(`/api/runs/${run.runId}/stop`, { method: 'POST' });
+    if (!res.ok && res.status !== 404 && res.status !== 409) { // 404/409: běh už skončil
+      let msg = `HTTP ${res.status}`;
+      try { msg = _tr((await res.json()).error) || msg; } catch { }
+      throw new Error(msg);
+    }
+  } catch (err) {
+    clearTimeout(run.stopTimer);
+    run.stopTimer = null; // „Zkusit znovu“ spustí novou lhůtu
+    if (S.run !== run) return;
+    setStatus(run.mode === 'plan' ? _t('Claude plánuje…') : _t('Claude pracuje…'), true);
+    showBanner('err', [el('strong', null, _t('Zastavení se nepovedlo')), document.createTextNode(` ${err.message}`)],
+      [button(_t('Zkusit znovu'), 'btn-accent', () => { hideBanner(); stop(); })]);
+  }
+}
+
+/** Proud běhu se přerušil poté, co už něco přišlo (Claude mohl stihnout změnit soubory). */
+function showStreamLost(detail) {
+  const box = el('div', 'msg msg--error');
+  box.appendChild(el('div', 'eyebrow', _t('Spojení se serverem se přerušilo')));
+  box.appendChild(el('p', null, _t('Běh byl zastaven – zkontrolujte změny v projektu.')));
+  if (detail) box.appendChild(el('pre', null, detail));
+  box.appendChild(button(_t('Zobrazit změny v projektu'), 'btn-ghost btn-small', () => openGit()));
+  append(box, true);
+  announce(_t('Spojení se serverem se přerušilo. Běh byl zastaven – zkontrolujte změny v projektu.'), 'assertive');
 }
 
 /* ---------- Úložiště prohlížeče (vše v try/catch – může být zakázané) ---------- */
@@ -3057,7 +3503,8 @@ const DRAFTS_KEY = 'acd.drafts';
 const DRAFTS_ON_KEY = 'acd.drafts.on';
 const DRAFT_MAX = 30, DRAFT_DAYS = 30, DRAFT_CHARS = 20_000;
 const draftsOn = () => load(DRAFTS_ON_KEY) !== '0';
-const draftKey = () => `${S.account}|${S.project}|${S.sessionId || _t('nové')}`;
+// Klíč nezávisí na jazyku (dřív _t('nové')): koncept nového sezení musí přežít i změnu jazyka.
+const draftKey = () => `${S.account}|${S.project}|${S.sessionId || 'nové'}`;
 const DR = { timer: null, skip: false };
 function readDrafts() {
   try { const o = JSON.parse(load(DRAFTS_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; }
@@ -3364,7 +3811,7 @@ function showQuestionCard(ev, run) {
   run.pendingPermissions = (run.pendingPermissions || 0) + 1;
   setStatus(_t('Claude čeká na vaši odpověď…'), true);
   if (!isTyping()) (groups[0].inputs[0] || groups[0].other).focus({ preventScroll: true });
-  announce(_t('Claude se ptá: {0}', ev.questions.map((q) => q.question).join(' ')));
+  announce(_t('Claude se ptá: {0}', ev.questions.map((q) => q.question).join(' ')), 'assertive');
   notify(_t('Claude se ptá'), ev.questions[0].question, 'plan');
 }
 
@@ -3372,10 +3819,11 @@ function showQuestionCard(ev, run) {
 function attachUuid(bubble, uuid) {
   if (!bubble || !uuid || bubble.dataset.uuid) return;
   bubble.dataset.uuid = uuid;
-  const b = el('button', 'msg-rewind', '↶');
+  const b = el('button', 'msg-rewind');
+  b.appendChild(icon('rewind'));
   b.type = 'button';
-  b.title = _t('Vrátit soubory projektu do stavu před touto zprávou');
-  b.setAttribute('aria-label', _t('Vrátit soubory do stavu před touto zprávou'));
+  b.title = _t('Vrátit jen soubory projektu do stavu před touto zprávou (konverzace zůstane)');
+  b.setAttribute('aria-label', _t('Vrátit jen soubory do stavu před touto zprávou'));
   b.addEventListener('click', () => rewindTo(uuid, b));
   bubble.appendChild(b);
 }
@@ -3395,9 +3843,10 @@ async function rewindTo(uuid, btn) {
       : _t('K této zprávě není co vracet – od ní se nezměnil žádný soubor (nebo změny udělal příkaz v terminálu, ty se nevracejí).'))], []);
     return;
   }
-  const list = r.files.slice(0, 20).join('\n') + (r.files.length > 20 ? _t('\n… a dalších {0}', r.files.length - 20) : '');
-  if (!confirm(_t('Vrátit {0} {1} do stavu před touto zprávou?\n\n{2}\n\n', r.files.length, plural(r.files.length, 'soubor', 'soubory', 'souborů'), list)
-    + _t('Změny od té doby (i vaše vlastní v těchto souborech) se ztratí. Konverzace zůstane, jak je.'))) return;
+  const list = r.files.slice(0, 20).concat(r.files.length > 20 ? [_t('… a dalších {0}', r.files.length - 20)] : []);
+  if (!(await confirmDialog({ title: _t('Vrátit {0} {1} do stavu před touto zprávou?', r.files.length, plural(r.files.length, 'soubor', 'soubory', 'souborů')),
+    body: [_t('Konverzace zůstane, jak je – vrátí se jen soubory.'), _t('Změny od té doby (i vaše vlastní v těchto souborech) se ztratí.')],
+    list, ok: _t('Vrátit soubory'), cancel: _t('Ponechat'), danger: true }))) return;
   try {
     const d = await apiJson(url, { method: 'POST', body: { messageId: uuid, dryRun: false } });
     append(el('div', 'msg msg--note', _t('Soubory vráceny do stavu před vybranou zprávou ({0} {1}).', d.files.length || r.files.length, plural(r.files.length, 'soubor', 'soubory', 'souborů'))), true);
@@ -3484,23 +3933,11 @@ async function askSide(e) {
     const res = await api('/api/runs', { method: 'POST', signal: SQ.controller.signal,
       body: { account: S.account, project: S.project, mode: 'plan', prompt: q, resume: S.sessionId, model: S.model, effort: S.effort, side: true } });
     if (!res.ok) { let m = `HTTP ${res.status}`; try { m = _tr((await res.json()).error) || m; } catch { } throw new Error(m); }
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n\n')) >= 0) {
-        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
-        if (!chunk.startsWith('data: ')) continue;
-        let ev; try { ev = JSON.parse(chunk.slice(6)); } catch { continue; }
-        if (ev.type === 'text_delta' && !ev.parent) { raw += ev.text || ''; renderMd(ans, raw, false); }
-        else if (ev.type === 'text' && !ev.parent) { raw = raw && !raw.endsWith(ev.text) ? raw : ev.text; renderMd(ans, raw, true); }
-        else if (ev.type === 'result' && ev.isError) throw new Error(ev.result || _t('Chyba'));
-      }
-    }
+    await readSse(res, (ev) => {
+      if (ev.type === 'text_delta' && !ev.parent) { raw += ev.text || ''; renderMd(ans, raw, false); }
+      else if (ev.type === 'text' && !ev.parent) { raw = raw && !raw.endsWith(ev.text) ? raw : ev.text; renderMd(ans, raw, true); }
+      else if (ev.type === 'result' && ev.isError) throw new Error(ev.result || _t('Chyba'));
+    });
     $('#side-status').textContent = _t('Hotovo. Do sezení se nic nezapsalo.');
   } catch (err) {
     $('#side-status').textContent = err.name === 'AbortError' ? _t('Zrušeno.') : _t('Chyba: {0}', err.message);
@@ -3529,7 +3966,7 @@ async function exportSession() {
     if (it.role === 'tool') { tools.push(it.name); continue; }
     flush();
     const text = it.role === 'assistant' ? Review.progressMarks(it.text).clean : it.text;
-    lines.push(it.role === 'user' ? '## Vy' : '## Claude', '', text.trim(), '');
+    lines.push(it.role === 'user' ? `## ${_t('Vy')}` : '## Claude', '', text.trim(), '');
   }
   flush();
   const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' }));
@@ -3771,6 +4208,7 @@ function renderSettingsAccountsFull(view) {
   for (const a of view.accounts) {
     const st = accountById(a.id) || {};
     const li = el('li', 'set-item set-item--wrap');
+    li.dataset.account = a.id;
     const sw = el('i', 'swatch'); sw.style.background = a.accent; li.appendChild(sw);
     const main = el('div', 'set-item-main');
     main.appendChild(el('span', 'set-item-label', a.label + (a.id === view.defaultAccount ? _t(' (výchozí)') : '')));
@@ -3780,18 +4218,33 @@ function renderSettingsAccountsFull(view) {
     li.appendChild(el('span', st.ok ? 'set-badge' : 'set-badge set-badge--bad', st.ok ? _t('ověřen') : st.error === 'Ověřuji…' ? _t('ověřuji') : _t('nepřihlášen')));
     if (!st.ok) {
       const cmd = loginCommand(a.configDir);
-      const copy = button(_t('Příkaz pro přihlášení'), 'btn-ghost btn-small', () => copyText(cmd, copy, _t('Příkaz je ve schránce – vložte ho do terminálu a napište /login.')));
+      const copy = button(_t('Příkaz pro přihlášení'), 'btn-ghost btn-small login-cmd', () => copyText(cmd, copy, _t('Příkaz je ve schránce – vložte ho do terminálu a napište /login.')));
       copy.title = cmd;
       li.appendChild(copy);
     }
     const rm = button(_t('Odebrat'), 'btn-danger btn-small', async () => {
-      if (!confirm(_t('Odebrat účet „{0}“ z aplikace?\n\nPřihlášení ani sezení se nesmažou, účet jen zmizí ze seznamu.', a.label))) return;
+      if (!(await confirmDialog({ title: _t('Odebrat účet „{0}“ z aplikace?', a.label),
+        body: _t('Přihlášení ani sezení se nesmažou, účet jen zmizí ze seznamu.'), ok: _t('Odebrat účet'), danger: true }))) return;
       await changeAccount('DELETE', a.id, undefined, _t('Účet „{0}“ odebrán.', a.label));
     });
     rm.disabled = view.accounts.length <= 1 || (!!S.run && S.run.account === a.id);
     li.appendChild(rm);
     ul.appendChild(li);
   }
+}
+/** Náhled barvy nového účtu: text na barvě a kontrast; barvu jako text aplikace sama zesvětlí/ztmaví (applyAccentContrast). */
+function renderAccentPreview() {
+  const v = $('#acc-color').value, p = $('#acc-color-preview'), U = AcdUtil;
+  const rgb = U.parseColor(v);
+  if (!rgb) { p.textContent = ''; return; }
+  const on = U.onAccent(v);
+  const ratio = U.contrast(rgb, U.parseColor(on)).toLocaleString(LOC, { maximumFractionDigits: 1 });
+  p.textContent = '';
+  const chip = el('span', 'acc-preview-chip', _t('Ukázka textu'));
+  chip.style.background = v;
+  chip.style.color = on;
+  p.append(chip, document.createTextNode(' ' + _t('Kontrast textu na barvě {0} : 1.', ratio)
+    + (U.contrast(rgb, U.parseColor(on)) < 4.5 ? ' ' + _t('Text na ní bude hůř čitelný – zvolte světlejší nebo tmavší odstín.') : '')));
 }
 async function changeAccount(method, id, body, okText) {
   const m = $('#set-accounts-msg');
@@ -3845,6 +4298,7 @@ function closeFind() {
 }
 function runFind(keep) {
   const q = $('#find-input').value;
+  if (q.trim()) showOlderHistory(true); // hledá se v celé historii, ne jen ve vykreslené části
   const prev = FD.cur;
   FD.ranges = [];
   if (q.trim()) {
@@ -4096,12 +4550,24 @@ function setupOverview() {
 /* ---------- Start ---------- */
 async function main() {
   setupMarkdown();
+  setupRejectionNotice();
+  $('#offline-retry').addEventListener('click', pingServer);
   if (!S.token) {
     showError(_t('Chybí přístupový klíč'), _t('Okno otevřete spouštěčem aplikace (klíč platí jen pro jedno spuštění a obnovením stránky se ztratí).'));
+    const box = chat().lastElementChild;
+    const note = el('p', null, _t('Zavřete toto okno a spusťte aplikaci znovu jejím spouštěčem.'));
+    box.append(note, button(_t('Zavřít okno'), 'btn-accent', () => {
+      window.close();
+      setTimeout(() => { note.textContent = _t('Okno se samo nezavřelo – zavřete ho prosím ručně a spusťte aplikaci znovu.'); }, 400);
+    }));
     $('#composer').hidden = true;
     return;
   }
 
+  setupReloadKeys();
+  setupEscStop();
+  // Změna motivu (tmavý / světlý / podle systému) mění pozadí → barvy akcentu se přepočítají.
+  new MutationObserver(applyAccent).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   $('#composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
   $('#prompt').addEventListener('keydown', (e) => {
     if (slashKeydown(e)) return;
@@ -4115,7 +4581,6 @@ async function main() {
   $('#prompt').addEventListener('input', () => { clearTimeout(DR.timer); DR.timer = setTimeout(saveDraft, 400); });
   $('#prompt').addEventListener('click', updateSlash);
   $('#prompt').addEventListener('blur', closeSlash);
-  $('#notify-toggle').addEventListener('click', toggleNotify);
   renderNotifyToggle();
   window.addEventListener('focus', () => { if (S.attention) { S.attention = false; applyAccent(); } });
   $('#stop').addEventListener('click', stop);
@@ -4143,7 +4608,11 @@ async function main() {
   setupHistory();
   setupSessionSearch();
   $('#new-session').addEventListener('click', newSession);
-  $('#project').addEventListener('change', (e) => switchProject(e.target.value));
+  $('#project').addEventListener('change', (e) => {
+    if (e.target.value !== ADD_PROJECT) { switchProject(e.target.value); return; }
+    e.target.value = S.project;
+    openSettingsAt('#set-projects-title', '#set-add-label');
+  });
   document.querySelectorAll('input[name="mode"]').forEach((i) => i.addEventListener('change', () => { S.mode = i.value; liveMode(i.value); }));
   window.addEventListener('beforeunload', (e) => { if (S.run || S.queue.length || S.pending.length) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -4155,12 +4624,11 @@ async function main() {
       await new Promise((r) => setTimeout(r, 1000));
       st = await loadState();
     }
-    const cur = accountById(S.account);
-    if (cur && !cur.ok) {
-      const alt = otherAccount(S.account);
-      showBanner('err', [el('strong', null, _t('Účet {0} není dostupný: ', cur.label)), document.createTextNode(_tr(cur.error || ''))],
-        alt ? [button(_t('Použít {0}', alt.label), 'btn-accent', () => switchAccount(alt.id))] : []);
-    }
+    // Po obnovení okna (F5, změna jazyka) vrátit rozepsanou zprávu nového sezení – uložil ji reloadWindow().
+    if (!$('#prompt').value) restoreDraft();
+    // Nedostupný účet či projekt: návod je v prázdné konverzaci (renderSetupCard) a pod polem (renderSendBlock), banner netřeba.
+    const b = sendBlock();
+    if (b) announce(b.kind === 'account' ? _t('Účet {0} zatím nejde použít: {1}', b.account.label, b.reason) : _t('Složka projektu „{0}“ neexistuje.', b.project.label), 'assertive');
     await Promise.all([loadSessions(), loadGit()]);
   } catch (e) {
     showError(_t('Aplikace nemůže načíst stav'), e.message);

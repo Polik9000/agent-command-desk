@@ -12,7 +12,7 @@
     limit: _t('Účet narazil na limit.'),
     plan: _t('Plán čeká na schválení.'),
     context: _t('Fronta patří k jinému sezení, účtu nebo projektu.'),
-    manual: 'Pozastaveno.',
+    manual: _t('Pozastaveno.'),
   };
 
   class MessageQueue {

@@ -11,11 +11,12 @@
   --gray-3: #8a8f9c;      /* dekor, popisky (kontrast ≥ 4,5:1 i na --gray-2) */
   --bubble: #232835;      /* bublina odpovědi */
   --text-muted: #b4b8c2;
-  --line: #2a2f3a;        /* okraje */
+  --line: #2a2f3a;        /* dělicí čáry */
+  --line-strong: #646b7a; /* okraje ovládacích prvků (kontrast ≥ 3:1 vůči --bg i --gray-1) */
   --scroll-thumb: #3a404d; /* posuvníky */
   --accent: #7aa2ff;      /* přepisuje app.js podle účtu */
   --accent-ink: var(--accent); /* akcent jako barva textu a čar (ve světlém motivu tmavší) */
-  --code-bg: #000;        /* pozadí výstupů nástrojů a diffu */
+  --code-bg: #0b0d11;       /* pozadí výstupů nástrojů a diffu */
   --on-accent: #000;      /* text na akcentu */
   --ok: #7ee0a1;
   --info: #7fc8ff;
@@ -54,6 +55,7 @@
   --bubble: #e9ebef;
   --text-muted: #474c57;
   --line: #d3d6dc;
+  --line-strong: #7d8490;
   --scroll-thumb: #b5bac4;
   --code-bg: #f1f2f4;
   --accent-ink: color-mix(in oklab, var(--accent) 45%, #000); /* světlé akcenty účtů by na bílé nebyly čitelné */

@@ -15,6 +15,7 @@
   <script src="i18n.en.js" defer></script>
   <script src="i18n.js" defer></script>
   <script src="queue.js" defer></script>
+  <script src="ui-util.js" defer></script>
   <script src="editor.js" defer></script>
   <script src="review.js" defer></script>
   <script src="agents.js" defer></script>
@@ -77,6 +78,17 @@
           <h2 class="empty-title">Co dnes uděláme</h2>
           <p class="empty-text">Napište zadání. Režim <strong>Plán</strong> nejdřív navrhne postup a nic nezmění,
             režim <strong>Auto</strong> rovnou pracuje.</p>
+          <ul class="empty-tips">
+            <li><kbd>Ctrl</kbd>+<kbd>K</kbd> otevře příkazy, skilly a akce</li>
+            <li><kbd>/</kbd> v poli nabídne příkazy Claude Code, <kbd>@</kbd> soubory projektu</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> odešle, <kbd>Esc</kbd> zastaví běžící práci</li>
+          </ul>
+          <div class="setup-card" id="setup-card" hidden>
+            <h3 class="eyebrow" id="setup-title">Než začneme</h3>
+            <p class="setup-reason" id="setup-reason"></p>
+            <ol class="setup-steps" id="setup-steps"></ol>
+            <div class="setup-actions" id="setup-actions"></div>
+          </div>
         </div>
       </section>
 
@@ -93,13 +105,19 @@
           <ul class="slash-list" id="slash-list" role="listbox" aria-label="Příkazy a skilly" hidden></ul>
           <p class="sr-only" id="slash-status" aria-live="polite"></p>
         </div>
+        <p class="composer-block" id="composer-block" hidden></p>
         <div class="composer-bar">
           <fieldset class="seg seg-mode" id="modes">
             <legend class="sr-only">Režim</legend>
-            <label class="seg-item"><input type="radio" name="mode" value="auto" checked><span>Auto</span></label>
-            <label class="seg-item"><input type="radio" name="mode" value="plan"><span>Plán</span></label>
-            <label class="seg-item" title="Úpravy souborů v projektu bez ptaní, příkazy v terminálu se ptají"><input type="radio" name="mode" value="acceptEdits"><span>Úpravy</span></label>
-            <label class="seg-item" id="mode-ask" hidden title="Claude Code se zeptá na každý zápis a příkaz"><input type="radio" name="mode" value="default"><span>Ručně</span></label>
+            <!-- Vysvětlení režimu: viditelné při najetí i fokusu z klávesnice, čtečka ho čte přes aria-describedby (ne jen title) -->
+            <label class="seg-item"><input type="radio" name="mode" value="auto" checked aria-describedby="mode-hint-auto"><span>Auto</span></label>
+            <small class="seg-hint" id="mode-hint-auto">Claude rovnou pracuje, na svolení se ptá jen výjimečně.</small>
+            <label class="seg-item"><input type="radio" name="mode" value="plan" aria-describedby="mode-hint-plan"><span>Plán</span></label>
+            <small class="seg-hint" id="mode-hint-plan">Claude nejdřív navrhne postup a nic nezmění. Plán pak schválíte.</small>
+            <label class="seg-item"><input type="radio" name="mode" value="acceptEdits" aria-describedby="mode-hint-edits"><span>Úpravy</span></label>
+            <small class="seg-hint" id="mode-hint-edits">Úpravy souborů v projektu bez ptaní, příkazy v terminálu se ptají</small>
+            <label class="seg-item" id="mode-ask" hidden><input type="radio" name="mode" value="default" aria-describedby="mode-hint-ask"><span>Ručně</span></label>
+            <small class="seg-hint" id="mode-hint-ask">Claude Code se zeptá na každý zápis a příkaz</small>
           </fieldset>
           <details class="runopts" id="runopts">
             <summary class="btn btn-ghost btn-pill" id="runopts-summary" title="Model a effort pro další zprávy">Model</summary>
@@ -107,21 +125,24 @@
               <div class="eyebrow">Předvolby</div>
               <div class="runopts-presets" id="runopts-presets"></div>
               <label class="field"><span class="eyebrow">Model</span><select id="model"></select></label>
-              <label class="field"><span class="eyebrow">Effort</span><select id="effort"></select></label>
+              <label class="field"><span class="eyebrow">Effort – jak důkladně přemýšlí</span><select id="effort"></select></label>
               <label class="runopts-check" id="chrome-row" hidden><input type="checkbox" id="chrome-toggle"> Claude in Chrome – Claude smí ovládat
                 váš Chrome (rozšíření Claude in Chrome); každou akci v prohlížeči schvalujete v okně</label>
-              <label class="field"><span class="eyebrow">Orchestrace agentů</span><select id="orch" title="Auto: hlavní model smí část práce svěřit pracovníkům (subagentům) na Haiku a Sonnet. Platí pro toto sezení.">
+              <label class="field"><span class="eyebrow">Orchestrace agentů</span><select id="orch" aria-describedby="orch-hint">
                 <option value="off">Vypnuto</option><option value="auto">Auto</option></select></label>
+              <p class="runopts-hint" id="orch-hint">Auto: hlavní model smí část práce svěřit pracovníkům (subagentům) na Haiku a Sonnet. Platí pro toto sezení a může rychleji čerpat limit účtu.</p>
               <p class="runopts-hint">Model jde přepnout i za běhu (platí od dalšího kroku), effort, Chrome a orchestrace od další zprávy. Skutečně použitý model je v patičce.</p>
             </div>
           </details>
           <span class="status" id="status" role="status" aria-live="polite"></span>
-          <button type="button" class="btn btn-ghost btn-pill" id="side-open" title="Otázka bokem – Claude odpoví z kontextu sezení, nic se do něj nezapíše (jako /btw)">Bokem</button>
+          <div class="composer-actions">
+          <button type="button" class="btn btn-ghost btn-pill" id="side-open" title="Claude odpoví z kontextu sezení, nic se do něj nezapíše (jako /btw)">Otázka bokem</button>
           <button type="button" class="btn btn-ghost btn-pill" id="attach" title="Přiložit soubory (nebo je přetáhněte do okna, obrázek vložte Ctrl+V)">Přiložit</button>
           <input type="file" id="file-input" multiple hidden accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.md,.csv,.json,.log">
           <button type="button" class="btn btn-ghost" id="stop" hidden>Zastavit</button>
           <button type="button" class="btn btn-ghost" id="queue-send" aria-keyshortcuts="Control+Shift+Enter" hidden title="Odešle se až po dokončení běhu (Ctrl+Shift+Enter)">Do fronty</button>
           <button type="submit" class="btn btn-accent" id="send" aria-keyshortcuts="Control+Enter">Odeslat</button>
+          </div>
         </div>
       </form>
     </main>
@@ -171,7 +192,8 @@
         <label class="set-field"><span>Název</span><input id="acc-label" maxlength="60" required autocomplete="off" placeholder="např. Práce"></label>
         <label class="set-field"><span>E-mail účtu</span><input id="acc-email" type="email" maxlength="200" required autocomplete="off" spellcheck="false"></label>
         <label class="set-field set-field--wide"><span>Složka účtu Claude Code</span><input id="acc-dir" maxlength="1000" required autocomplete="off" spellcheck="false" placeholder="např. ~/.claude-prace nebo %USERPROFILE%\.claude-prace"></label>
-        <label class="set-field set-field--color"><span>Barva</span><input id="acc-color" type="color" value="#7aa2ff"></label>
+        <label class="set-field set-field--color"><span>Barva</span><input id="acc-color" type="color" value="#7aa2ff" aria-describedby="acc-color-preview"></label>
+        <p class="acc-preview" id="acc-color-preview" aria-live="polite"></p>
         <button type="submit" class="btn btn-accent btn-small">Přidat účet</button>
       </form>
       <p class="set-msg" id="set-accounts-msg" role="status" aria-live="polite"></p>
@@ -232,7 +254,7 @@
     <section class="set-section" aria-labelledby="set-notify-title">
       <h3 class="eyebrow" id="set-notify-title">Oznámení</h3>
       <div class="set-row">
-        <button type="button" class="btn btn-ghost btn-small notify-toggle" id="set-notify" aria-pressed="false">Oznámení: vypnuto</button>
+        <button type="button" class="btn btn-ghost btn-small notify-toggle" id="set-notify">Oznámení: vypnuto</button>
         <span class="set-hint">Jen když okno není aktivní.</span>
       </div>
       <fieldset class="set-checks" id="set-notify-kinds">
@@ -251,7 +273,7 @@
     </div>
     <div class="tabs" role="tablist" aria-label="Statistiky">
       <button type="button" class="tab" role="tab" id="stats-tab-now" aria-selected="true" aria-controls="stats-body">Toto okno</button>
-      <button type="button" class="tab" role="tab" id="stats-tab-hist" aria-selected="false" aria-controls="stats-hist" tabindex="-1">Historie a grafy</button>
+      <button type="button" class="tab" role="tab" id="stats-tab-hist" aria-selected="false" aria-controls="stats-hist" tabindex="-1">Historie</button>
     </div>
     <div id="stats-body" role="tabpanel" aria-labelledby="stats-tab-now"></div>
     <div id="stats-hist" role="tabpanel" aria-labelledby="stats-tab-hist" hidden>
@@ -278,7 +300,7 @@
   <dialog class="dialog palette" id="palette" aria-label="Paleta příkazů">
     <input type="text" id="palette-input" class="palette-input" role="combobox" aria-expanded="true" aria-controls="palette-list"
       aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Hledat příkaz, skill, akci nebo nedávnou zprávu…">
-    <ul class="palette-list" id="palette-list" role="listbox" aria-label="Výsledky"></ul>
+    <div class="palette-list" id="palette-list" role="listbox" aria-label="Výsledky"></div>
     <p class="palette-hint">↑↓ výběr • Enter použít • Esc zavřít. Příkazy a skilly se načtou z prvního běhu v projektu; vestavěné
       příkazy terminálu (např. /cost) v aplikaci nemusí fungovat.</p>
   </dialog>
@@ -354,7 +376,17 @@
     <p class="set-hint">Claude odpoví z kontextu otevřeného sezení v režimu Plán (nic nemění). Otázka ani odpověď se do sezení nezapíšou.</p>
   </dialog>
 
+  <dialog class="dialog dialog--confirm" id="confirmdlg" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+    <h2 class="dialog-title" id="confirm-title"></h2>
+    <div class="confirm-body" id="confirm-body"></div>
+    <div class="dialog-actions confirm-actions">
+      <button type="button" class="btn btn-ghost" id="confirm-cancel">Zrušit</button>
+      <button type="button" class="btn btn-danger" id="confirm-ok">Potvrdit</button>
+    </div>
+  </dialog>
+
   <div class="sr-only" id="announce" aria-live="assertive" aria-atomic="true"></div>
+  <div class="sr-only" id="announce-polite" aria-live="polite" aria-atomic="true"></div>
 
   <dialog class="dialog dialog--wide" id="filesdlg" aria-labelledby="files-title">
     <div class="dialog-head">
@@ -384,6 +416,11 @@
     <p class="set-hint">Jen pro čtení. Soubory ignorované gitem, build a cache složky ani soubory s klíči a hesly se nezobrazují.</p>
   </dialog>
 
+  <div class="offline" id="offline" role="alert" hidden>
+    <span>Server aplikace neodpovídá. Zkouším se znovu připojit… Pokud to trvá, zavřete okno a spusťte aplikaci znovu.</span>
+    <button type="button" class="btn btn-ghost btn-small" id="offline-retry">Zkusit hned</button>
+  </div>
+
   <footer class="foot" id="foot">
     <span id="foot-session">Nové sezení</span>
     <button type="button" class="foot-btn foot-overview" id="foot-progress" aria-controls="progress" hidden></button>
@@ -391,7 +428,6 @@
     <button type="button" class="foot-btn foot-overview" id="foot-overview" aria-haspopup="dialog" title="Upravené soubory, úkoly, agenti a MCP servery tohoto sezení">Přehled sezení</button>
     <span id="foot-model"></span>
     <button type="button" class="foot-btn foot-stats" id="foot-cost" aria-haspopup="dialog" hidden title="Statistiky: tokeny, odhad ceny API a limit účtu"></button>
-    <button type="button" class="foot-btn notify-toggle" id="notify-toggle" aria-pressed="false">Oznámení: vypnuto</button>
   </footer>
 </body>
 </html>
