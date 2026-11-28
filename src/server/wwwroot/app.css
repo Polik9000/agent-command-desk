@@ -435,6 +435,7 @@ textarea::placeholder { color: var(--gray-3); }
 .palette-input { width: 100%; font: 400 1.05rem/1.3 var(--font-body); color: var(--fg); background: var(--gray-1);
   border: 2px solid var(--accent-ink); border-radius: var(--radius); padding: .6em .8em; outline: 2px solid transparent; }
 .palette-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; max-height: 50vh; overflow-y: auto; display: grid; gap: 1px; }
+.palette-list > [role="group"] { display: grid; gap: 1px; }
 .palette-group { font: 700 var(--fs-2xs)/1 var(--font-head); letter-spacing: .14em; text-transform: uppercase; color: var(--accent-ink); padding: .8em .6em .35em; }
 .palette-item { display: flex; align-items: baseline; gap: .7em; padding: .45em .6em; border-radius: var(--radius); cursor: pointer; }
 .palette-item[aria-selected="true"] { background: var(--gray-2); box-shadow: inset 3px 0 0 var(--accent-ink); }
@@ -688,6 +689,11 @@ textarea::placeholder { color: var(--gray-3); }
 #set-accounts-msg[data-kind="err"] { color: var(--err); }
 .side-tools { display: flex; justify-content: flex-end; margin-top: var(--space-1); }
 #foot-model:empty { display: none; }
+
+/* ---------- Ikony SVG (UI-006) ---------- */
+.ico { width: 1em; height: 1em; vertical-align: -.125em; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.btn-icon .ico, .s-rename .ico, .msg-rewind .ico { display: block; margin: auto; }
+@media (forced-colors: active) { .ico { stroke: CanvasText; } button .ico { stroke: ButtonText; } }
 
 /* ---------- Server nedostupný (FE-005) ---------- */
 .offline { position: fixed; top: var(--space-2); left: 50%; transform: translateX(-50%); z-index: 50; width: max-content; max-width: calc(100vw - 2rem);

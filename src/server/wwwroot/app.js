@@ -650,13 +650,15 @@ async function loadSessions() {
       + (hasDraft(s.id) ? ' • koncept' : '')));
     b.addEventListener('click', () => openSession(s.id));
     li.appendChild(b);
-    const r = el('button', 's-rename', '✎');
+    const r = el('button', 's-rename');
+    r.appendChild(icon('edit'));
     r.type = 'button';
     r.title = _t('Přejmenovat (název uvidíte i v Claude Code v terminálu)');
     r.setAttribute('aria-label', _t('Přejmenovat sezení {0}', title));
     r.addEventListener('click', () => renameSession(li, s, title));
     li.appendChild(r);
-    const f = el('button', 's-rename s-fork', '⑂');
+    const f = el('button', 's-rename s-fork');
+    f.appendChild(icon('fork'));
     f.type = 'button';
     f.title = _t('Pokračovat v kopii (původní sezení zůstane beze změny)');
     f.setAttribute('aria-label', _t('Pokračovat v kopii sezení {0}', title));
@@ -771,7 +773,7 @@ async function leaveContext() {
 }
 
 async function newSession() {
-  if (S.run || !(await leaveContext())) return;
+  if (S.run || (S.queue.length && !(await leaveContext()))) return; // bez fronty bez await – zbytek proběhne hned
   S.openSeq++; // případné načítání jiného sezení už nic nevykreslí
   setStatus('');
   if (!DR.skip) saveDraft();
@@ -828,7 +830,7 @@ function showOlderHistory(silent) {
 }
 
 async function openSession(id) {
-  if (S.run || !(await leaveContext())) return;
+  if (S.run || (S.queue.length && !(await leaveContext()))) return; // bez fronty bez await – zbytek proběhne hned
   const seq = ++S.openSeq;
   saveDraft();
   cancelContinue();
@@ -873,7 +875,7 @@ async function openSession(id) {
 /** @returns {Promise<boolean>} zda se účet opravdu přepnul */
 async function switchAccount(id) {
   if (S.run || id === S.account) return false;
-  if (!(await leaveContext())) { renderAccounts(); return false; }
+  if (S.queue.length && !(await leaveContext())) { renderAccounts(); return false; }
   saveDraft();
   DR.skip = true;
   discardPending();
@@ -889,7 +891,7 @@ async function switchAccount(id) {
 async function switchProject(id) {
   CMDLOAD.p = null;
   if (S.run || id === S.project) return;
-  if (!(await leaveContext())) { $('#project').value = S.project; return; }
+  if (S.queue.length && !(await leaveContext())) { $('#project').value = S.project; return; }
   saveDraft();
   DR.skip = true;
   discardPending();
@@ -1454,7 +1456,7 @@ function renderPalette() {
   const groups = buildPalette($('#palette-input').value);
   P.items = [];
   for (const [title, items] of groups) {
-    const grp = el('li');
+    const grp = el('div');
     grp.setAttribute('role', 'group');
     const g = el('div', 'palette-group', title);
     g.id = `pal-group-${ul.children.length}`;
@@ -1476,7 +1478,7 @@ function renderPalette() {
     }
   }
   if (!P.items.length) {
-    const e = el('li', 'palette-empty', knownCommands().length || $('#palette-input').value ? _t('Nic nenalezeno.') : _t('Nic nenalezeno. Příkazy se objeví po prvním běhu v tomto projektu.'));
+    const e = el('div', 'palette-empty', knownCommands().length || $('#palette-input').value ? _t('Nic nenalezeno.') : _t('Nic nenalezeno. Příkazy se objeví po prvním běhu v tomto projektu.'));
     e.setAttribute('role', 'presentation');
     ul.appendChild(e);
   }
@@ -2760,7 +2762,7 @@ function renderAttachments() {
     info.append(el('span', 'attach-name', a.name),
       el('span', 'attach-meta', a.status === 'uploading' ? _t('nahrávám…') : a.status === 'error' ? _tr(a.error) : `${a.type || '?'} • ${fmtSize(a.size)}`));
     chip.appendChild(info);
-    chip.appendChild(iconButton('✕', _t('Odebrat přílohu {0}', a.name), () => {
+    chip.appendChild(iconButton('close', _t('Odebrat přílohu {0}', a.name), () => {
       S.pending = S.pending.filter((x) => x !== a);
       deleteAttachment(a.id);
       S.attachNotice = null;
@@ -2936,8 +2938,33 @@ function listKeydown(e) {
   ta.setSelectionRange(r.caret, r.caret);
 }
 
-function iconButton(text, label, onClick, disabled) {
-  const b = button(text, 'btn-ghost btn-icon', onClick);
+/* Ikony (UI-006): malé SVG kreslené barvou textu – znaky Unicode se v různých fontech vykreslovaly nejednotně (i jako emoji). */
+const ICONS = {
+  up: 'M12 19V5M5 12l7-7 7 7',
+  down: 'M12 5v14M5 12l7 7 7-7',
+  edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+  back: 'M9 10l-5 5 5 5M20 4v7a4 4 0 0 1-4 4H4',
+  close: 'M18 6 6 18M6 6l12 12',
+  fork: 'M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V3M12 12v9',
+  rewind: 'M3 7v6h6M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13',
+  clip: 'M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5',
+};
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'ico');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', ICONS[name]);
+  svg.appendChild(p);
+  return svg;
+}
+/** Tlačítko s ikonou: name z ICONS (jinak text). Popisek pro čtečku i tooltip. */
+function iconButton(name, label, onClick, disabled) {
+  const b = button(ICONS[name] ? '' : name, 'btn-ghost btn-icon', onClick);
+  if (ICONS[name]) b.appendChild(icon(name));
   b.setAttribute('aria-label', label);
   b.title = label;
   b.disabled = !!disabled;
@@ -3033,7 +3060,7 @@ function renderQueue() {
     });
     li.prepend(handle);
     const txt = el('span', 'queue-text', it.prompt);
-    if (it.attachments.length) txt.appendChild(el('span', 'queue-files', ` 📎 ${it.attachments.length}`));
+    if (it.attachments.length) { const f = el('span', 'queue-files', ` ${it.attachments.length}`); f.prepend(' ', icon('clip')); txt.appendChild(f); }
     li.appendChild(txt);
     const tools = el('span', 'queue-tools');
     const tool = (text, action, label, onClick, disabled) => {
@@ -3042,10 +3069,10 @@ function renderQueue() {
       return b;
     };
     tools.append(
-      tool('↑', 'up', _t('Posunout zprávu {0} výš', idx + 1), () => { q.move(it.id, -1); renderQueue(); }, idx === 0),
-      tool('↓', 'down', _t('Posunout zprávu {0} níž', idx + 1), () => { q.move(it.id, 1); renderQueue(); }, idx === q.length - 1),
-      tool('✎', 'edit', _t('Upravit zprávu {0}', idx + 1), () => { S.queueEdit = it.id; renderQueue(); }),
-      tool('↩', 'back', _t('Vrátit zprávu {0} do pole pro psaní', idx + 1), () => {
+      tool('up', 'up', _t('Posunout zprávu {0} výš', idx + 1), () => { q.move(it.id, -1); renderQueue(); }, idx === 0),
+      tool('down', 'down', _t('Posunout zprávu {0} níž', idx + 1), () => { q.move(it.id, 1); renderQueue(); }, idx === q.length - 1),
+      tool('edit', 'edit', _t('Upravit zprávu {0}', idx + 1), () => { S.queueEdit = it.id; renderQueue(); }),
+      tool('back', 'back', _t('Vrátit zprávu {0} do pole pro psaní', idx + 1), () => {
         const ta = $('#prompt');
         ta.value = ta.value.trim() ? `${ta.value.replace(/\s+$/, '')}\n\n${it.prompt}` : it.prompt;
         for (const f of it.attachments) if (!S.pending.some((x) => x.id === f.id)) S.pending.push({ ...f, status: 'ok' });
@@ -3057,7 +3084,7 @@ function renderQueue() {
         saveDraft();
         announce(_t('Zpráva vrácena do pole pro psaní.'));
       }),
-      tool('✕', 'remove', _t('Odebrat zprávu {0}', idx + 1), () => {
+      tool('close', 'remove', _t('Odebrat zprávu {0}', idx + 1), () => {
         // Po smazání zůstat na sousední zprávě (další, jinak předchozí).
         const neighbour = q.items[idx + 1] ?? q.items[idx - 1];
         S.queueFocus = neighbour ? { id: neighbour.id, action: 'remove' } : null;
@@ -3776,7 +3803,8 @@ function showQuestionCard(ev, run) {
 function attachUuid(bubble, uuid) {
   if (!bubble || !uuid || bubble.dataset.uuid) return;
   bubble.dataset.uuid = uuid;
-  const b = el('button', 'msg-rewind', '↶');
+  const b = el('button', 'msg-rewind');
+  b.appendChild(icon('rewind'));
   b.type = 'button';
   b.title = _t('Vrátit jen soubory projektu do stavu před touto zprávou (konverzace zůstane)');
   b.setAttribute('aria-label', _t('Vrátit jen soubory do stavu před touto zprávou'));
