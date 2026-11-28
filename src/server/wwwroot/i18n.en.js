@@ -928,4 +928,7 @@ window.ACD_EN = {
   "Zadejte novou cestu ke složce a přidejte projekt. Starou položku „{0}“ pak odeberte.": "Enter the new folder path and add the project. Then remove the old entry “{0}”.",
   "Claude rovnou pracuje, na svolení se ptá jen výjimečně.": "Claude gets straight to work and asks for permission only rarely.",
   "Claude nejdřív navrhne postup a nic nezmění. Plán pak schválíte.": "Claude first proposes a plan and changes nothing. You then approve the plan.",
+  "Spojení se serverem aplikace je zpět.": "The connection to the app server is back.",
+  "Server aplikace neodpovídá. Zkouším se znovu připojit… Pokud to trvá, zavřete okno a spusťte aplikaci znovu.": "The app server is not responding. Trying to reconnect… If this lasts, close the window and start the app again.",
+  "Zkusit hned": "Try now",
 };

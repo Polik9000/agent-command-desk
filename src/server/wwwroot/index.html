@@ -409,6 +409,11 @@
     <p class="set-hint">Jen pro čtení. Soubory ignorované gitem, build a cache složky ani soubory s klíči a hesly se nezobrazují.</p>
   </dialog>
 
+  <div class="offline" id="offline" role="alert" hidden>
+    <span>Server aplikace neodpovídá. Zkouším se znovu připojit… Pokud to trvá, zavřete okno a spusťte aplikaci znovu.</span>
+    <button type="button" class="btn btn-ghost btn-small" id="offline-retry">Zkusit hned</button>
+  </div>
+
   <footer class="foot" id="foot">
     <span id="foot-session">Nové sezení</span>
     <button type="button" class="foot-btn foot-overview" id="foot-progress" aria-controls="progress" hidden></button>

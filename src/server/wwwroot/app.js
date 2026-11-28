@@ -62,8 +62,31 @@ const ATTACH_MARK = '\n\nPřílohy od uživatele (soubory jen ke čtení, přeč
 async function api(path, { method = 'GET', body, signal } = {}) {
   const headers = { 'X-ACD-Token': S.token };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal, cache: 'no-store' });
+  let res;
+  try { res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal, cache: 'no-store' }); }
+  catch (e) { if (e.name !== 'AbortError') setOnline(false); throw e; }
+  setOnline(true);
   return res;
+}
+
+/* ---------- Spojení s místním serverem aplikace: když neodpovídá, je to vidět hned, ne až při další akci ---------- */
+const NET = { online: true, timer: null };
+function setOnline(on) {
+  if (on === NET.online) return;
+  NET.online = on;
+  const box = $('#offline');
+  if (!box) return;
+  box.hidden = on;
+  clearInterval(NET.timer);
+  if (!on) {
+    NET.timer = setInterval(pingServer, 5000); // zkoušet znovu, dokud se server neozve
+  } else {
+    announce(_t('Spojení se serverem aplikace je zpět.'));
+    if (!S.run) loadState().catch(() => {});
+  }
+}
+async function pingServer() {
+  try { await api('/api/ping'); } catch { /* dál offline */ }
 }
 async function apiJson(path, opts) {
   const res = await api(path, opts);
@@ -4470,6 +4493,7 @@ function setupOverview() {
 async function main() {
   setupMarkdown();
   setupRejectionNotice();
+  $('#offline-retry').addEventListener('click', pingServer);
   if (!S.token) {
     showError(_t('Chybí přístupový klíč'), _t('Okno otevřete spouštěčem aplikace (klíč platí jen pro jedno spuštění a obnovením stránky se ztratí).'));
     const box = chat().lastElementChild;
