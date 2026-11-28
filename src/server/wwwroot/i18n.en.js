@@ -921,4 +921,9 @@ window.ACD_EN = {
   "Plán čeká na schválení (text plánu je výše)": "Plan awaiting approval (the plan text is above)",
   "Effort – jak důkladně přemýšlí": "Effort – how thoroughly it thinks",
   "Claude odpoví z kontextu sezení, nic se do něj nezapíše (jako /btw)": "Claude answers from the session context, nothing is written into it (like /btw)",
+  "+ Přidat projekt…": "+ Add project…",
+  "Složka neexistuje (přesunutá, přejmenovaná nebo smazaná).": "The folder does not exist (moved, renamed or deleted).",
+  "chybí": "missing",
+  "Opravit cestu": "Fix path",
+  "Zadejte novou cestu ke složce a přidejte projekt. Starou položku „{0}“ pak odeberte.": "Enter the new folder path and add the project. Then remove the old entry “{0}”.",
 };

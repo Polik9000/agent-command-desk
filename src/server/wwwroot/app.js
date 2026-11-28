@@ -342,6 +342,7 @@ async function recheckAccounts(btn) {
   finally { btn.disabled = false; }
 }
 
+const ADD_PROJECT = ':add'; // hodnota položky „+ Přidat projekt…“ (id z Nastavení je slug a-z0-9-, dvojtečku nemá)
 function renderProjects() {
   const sel = $('#project');
   const cur = S.project;
@@ -352,6 +353,9 @@ function renderProjects() {
     if (!p.exists) o.title = _t('Složka projektu neexistuje – opravte ji v Nastavení → Projekty.');
     sel.appendChild(o);
   }
+  const add = el('option', null, _t('+ Přidat projekt…'));
+  add.value = ADD_PROJECT;
+  sel.appendChild(add);
   sel.disabled = !!S.run;
 }
 
@@ -1918,6 +1922,19 @@ function renderSettingsProjects(view) {
     main.appendChild(el('span', 'set-item-path', p.path));
     li.appendChild(main);
     if (p.id === S.project) li.appendChild(el('span', 'set-badge', _t('otevřený')));
+    const st = S.projects.find((x) => x.id === p.id);
+    if (st && !st.exists) {
+      main.appendChild(el('span', 'set-item-path set-item-err', _t('Složka neexistuje (přesunutá, přejmenovaná nebo smazaná).')));
+      li.appendChild(el('span', 'set-badge set-badge--bad', _t('chybí')));
+      li.appendChild(button(_t('Opravit cestu'), 'btn-ghost btn-small', () => {
+        // Cesta jde jen přidat znovu: formulář se předvyplní názvem, stará položka se pak odebere.
+        $('#set-add-label').value = p.label;
+        const path = $('#set-add-path');
+        path.value = '';
+        path.focus();
+        setMsg(_t('Zadejte novou cestu ke složce a přidejte projekt. Starou položku „{0}“ pak odeberte.', p.label));
+      }));
+    }
     if (p.id === view.defaultProject) li.appendChild(el('span', 'set-badge', _t('výchozí')));
     else {
       const d = button(_t('Nastavit jako výchozí'), 'btn-ghost btn-small', () => setDefaultProject(p));
@@ -4509,7 +4526,11 @@ async function main() {
   setupHistory();
   setupSessionSearch();
   $('#new-session').addEventListener('click', newSession);
-  $('#project').addEventListener('change', (e) => switchProject(e.target.value));
+  $('#project').addEventListener('change', (e) => {
+    if (e.target.value !== ADD_PROJECT) { switchProject(e.target.value); return; }
+    e.target.value = S.project;
+    openSettingsAt('#set-projects-title', '#set-add-label');
+  });
   document.querySelectorAll('input[name="mode"]').forEach((i) => i.addEventListener('change', () => { S.mode = i.value; liveMode(i.value); }));
   window.addEventListener('beforeunload', (e) => { if (S.run || S.queue.length || S.pending.length) { e.preventDefault(); e.returnValue = ''; } });
 
