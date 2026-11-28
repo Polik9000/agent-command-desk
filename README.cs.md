@@ -285,6 +285,7 @@ souborů jsou pro tyto procesy zapnuté. Podrobnosti: [docs/claude-code-headless
 ```
 npm test        # ~120 testů: parser proudu, runner s falešným claude (řídicí požadavky, přerušení, kopie), config, nastavení, git, soubory, sezení, historie spotřeby, oprávnění, fronta, 401/403/CSP
 npm run check   # kontrola syntaxe
+node scripts/screenshots.mjs   # nové snímky do docs/screenshots (izolovaná instance, headless Chrome; jiná cesta: CHROME=…)
 ACD_OPEN_BROWSER=0 node src/server/server.mjs   # vypíše adresu s tokenem na interaktivní konzoli
 ```
 Testy nepotřebují skutečný `claude`; CI je spouští na Windows, macOS i Linuxu.

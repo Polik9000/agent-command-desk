@@ -134,7 +134,9 @@ select:hover { border-color: var(--gray-3); }
 
 .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .chat:focus-visible { outline-offset: -3px; }
-.chat { flex: 1; min-height: 16rem; overflow-y: auto; padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); }
+/* Fronta nebo přílohy nad polem: konverzace smí být nižší, jinak by lišta psaní přetekla přes patičku */
+.main:has(#queue:not([hidden]), #attach-list:not([hidden])) .chat { min-height: 8rem; }
+.chat { flex: 1; min-height: min(16rem, 30vh); overflow-y: auto; padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); }
 
 /* ---------- Prázdný stav ---------- */
 .empty { position: relative; margin: auto 0; padding: var(--space-5) 0; }

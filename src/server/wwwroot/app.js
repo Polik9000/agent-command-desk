@@ -1677,7 +1677,8 @@ function renderCommentBar() {
     let badge = b.querySelector('.git-ccount');
     if (!k) { if (badge) badge.remove(); continue; }
     if (!badge) { badge = el('span', 'git-ccount'); badge.setAttribute('aria-hidden', 'true'); b.appendChild(badge); }
-    badge.textContent = `💬 ${k}`;
+    badge.textContent = '';
+    badge.append(icon('comment'), ` ${k}`);
   }
 }
 
@@ -2489,7 +2490,7 @@ function setRunning(on) {
   $('#stop').hidden = !on;
   $('#prompt').disabled = false;
   $('#prompt').placeholder = on ? _t('Ctrl+Enter = poslat hned do běžící práce, Ctrl+Shift+Enter = do fronty')
-    : _t('Napište zprávu… (Ctrl+Enter odešle)');
+    : _t('Napište zprávu… (Ctrl+Enter odešle, / nabídne příkazy, @ soubory)');
   $('#new-session').disabled = on;
   renderAccounts();
   renderProjects();
@@ -2589,7 +2590,7 @@ function userBubble(text, files) {
   box.setAttribute('aria-label', _t('Vaše zpráva'));
   if (names.length) {
     const list = el('div', 'msg-attachments');
-    for (const n of names) list.appendChild(el('span', 'msg-attachment', `📎 ${n}`));
+    for (const n of names) { const s = el('span', 'msg-attachment', ` ${n}`); s.prepend(icon('clip')); list.appendChild(s); }
     box.appendChild(list);
   }
   return box;
@@ -2949,6 +2950,7 @@ const ICONS = {
   close: 'M18 6 6 18M6 6l12 12',
   fork: 'M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V3M12 12v9',
   rewind: 'M3 7v6h6M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13',
+  comment: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z',
   clip: 'M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5',
 };
 function icon(name) {

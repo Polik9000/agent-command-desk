@@ -278,6 +278,7 @@ switched on for these processes. Details: [docs/claude-code-headless.md](docs/cl
 ```
 npm test        # ~120 tests: stream parser, runner with a fake claude (control requests, interrupt, copies), config, settings, git, files, sessions, usage history, permissions, queue, 401/403/CSP
 npm run check   # syntax check
+node scripts/screenshots.mjs   # regenerate docs/screenshots (isolated instance, headless Chrome; CHROME=path to override)
 ACD_OPEN_BROWSER=0 node src/server/server.mjs   # prints the URL with token on an interactive console
 ```
 No real `claude` is needed for the tests; CI runs them on Windows, macOS and Linux.
