@@ -227,10 +227,119 @@ function renderAccounts() {
     span.appendChild(el('i', 'swatch'));
     span.appendChild(document.createTextNode(a.label));
     label.title = a.ok ? a.email : _tr(a.error || '');
+    if (label.dataset.unavailable) {
+      // Důvod nejen v title: znak pro oko, text pro čtečku; kliknutí otevře návod k přihlášení.
+      const warn = el('b', 'chip-warn', '!');
+      warn.setAttribute('aria-hidden', 'true');
+      span.prepend(warn);
+      span.appendChild(el('em', 'sr-only', _t(' – nedostupný: {0}', _tr(a.error || ''))));
+      label.title = _t('{0} Klikněte pro návod k přihlášení.', _tr(a.error || ''));
+      label.addEventListener('click', (e) => { e.preventDefault(); if (!S.run) openLoginHelp(a.id); });
+    }
     input.addEventListener('change', () => switchAccount(a.id));
     label.append(input, span);
     fs.appendChild(label);
   }
+  renderSendBlock();
+}
+
+/* ---------- Účet a projekt jako první krok: když nejsou k dispozici, nejde odeslat a je vidět, co s tím ---------- */
+/** Proč teď nejde poslat zprávu (null = jde). „Ověřuji…“ neblokuje – ověření za chvíli doběhne. */
+function sendBlock() {
+  const a = accountById(S.account);
+  if (a && !a.ok && a.error !== 'Ověřuji…') return { kind: 'account', account: a, reason: _tr(a.error || '') };
+  const p = S.projects.find((x) => x.id === S.project);
+  if (p && !p.exists) return { kind: 'project', project: p };
+  return null;
+}
+/** Poznámka pod polem, stav tlačítka Odeslat a úvodní karta podle sendBlock(). */
+function renderSendBlock() {
+  const b = S.run ? null : sendBlock();
+  const send = $('#send');
+  const note = $('#composer-block');
+  note.textContent = '';
+  note.hidden = !b;
+  if (b) {
+    send.setAttribute('aria-disabled', 'true');
+    send.setAttribute('aria-describedby', 'composer-block');
+    note.append(el('span', null, b.kind === 'account'
+      ? _t('Účet {0} teď nejde použít ({1}), zprávu proto nejde odeslat.', b.account.label, b.reason.replace(/\.$/, ''))
+      : _t('Složka projektu „{0}“ neexistuje, zprávu proto nejde odeslat.', b.project.label)));
+    note.append(...blockActions(b, true));
+  } else {
+    send.removeAttribute('aria-disabled');
+    send.removeAttribute('aria-describedby');
+  }
+  renderSetupCard(b);
+}
+/** Tlačítka k nápravě: návod k přihlášení / nastavení projektu, případně jiný funkční účet. */
+function blockActions(b, small) {
+  const main = small ? 'btn-ghost btn-small' : 'btn-accent', other = small ? 'btn-ghost btn-small' : 'btn-ghost';
+  const out = [];
+  if (b.kind === 'account') {
+    out.push(button(_t('Jak se přihlásit'), main, () => openLoginHelp(b.account.id)));
+    const alt = otherAccount(b.account.id);
+    if (alt) out.push(button(_t('Použít {0}', alt.label), other, () => switchAccount(alt.id)));
+  } else {
+    out.push(button(_t('Opravit v Nastavení'), main, () => openSettingsAt('#set-projects-title')));
+  }
+  return out;
+}
+/** Prázdná konverzace + nedostupný účet či projekt: krátký návod ve třech krocích pod „Co dnes uděláme?“. */
+function renderSetupCard(b) {
+  const card = $('#setup-card');
+  card.hidden = !b;
+  if (!b) return;
+  const steps = $('#setup-steps'), acts = $('#setup-actions');
+  steps.textContent = '';
+  acts.textContent = '';
+  if (b.kind === 'account') {
+    $('#setup-reason').textContent = _t('Účet {0} zatím nejde použít: {1}', b.account.label, b.reason);
+    for (const s of [_t('Zkopírujte příkaz pro přihlášení (tlačítko níže).'),
+      _t('Vložte ho do terminálu (PowerShell), spusťte ho a v Claude Code napište /login.'),
+      _t('Po přihlášení se vraťte sem a klikněte na Zkontrolovat znovu.')]) steps.appendChild(el('li', null, s));
+    const copy = button(_t('Zkopírovat příkaz pro přihlášení'), 'btn-accent', () => copyLoginCommand(b.account.id, copy));
+    const again = button(_t('Zkontrolovat znovu'), 'btn-ghost', () => recheckAccounts(again));
+    acts.append(copy, again, button(_t('Nastavení účtů'), 'btn-ghost', () => openLoginHelp(b.account.id)));
+    const alt = otherAccount(b.account.id);
+    if (alt) acts.appendChild(button(_t('Použít {0}', alt.label), 'btn-ghost', () => switchAccount(alt.id)));
+  } else {
+    $('#setup-reason').textContent = _t('Složka projektu „{0}“ neexistuje.', b.project.label);
+    for (const s of [_t('Zkontrolujte, jestli se složka nepřesunula nebo nepřejmenovala.'),
+      _t('V Nastavení → Projekty přidejte správnou cestu (a starou položku odeberte).'),
+      _t('Nebo nahoře vyberte jiný projekt.')]) steps.appendChild(el('li', null, s));
+    acts.appendChild(button(_t('Otevřít Nastavení → Projekty'), 'btn-accent', () => openSettingsAt('#set-projects-title')));
+  }
+}
+/** Nastavení otevřené na dané sekci; volitelně fokus na prvek v ní. */
+async function openSettingsAt(headSel, focusSel) {
+  await openSettings();
+  const head = $(headSel);
+  if (head) head.scrollIntoView({ block: 'start' });
+  const t = focusSel && document.querySelector(focusSel);
+  if (t) { t.closest('li')?.classList.add('set-item--attn'); t.focus(); }
+}
+const openLoginHelp = (id) => openSettingsAt('#set-accounts-title', `#set-accounts li[data-account="${CSS.escape(id)}"] .login-cmd`);
+async function copyLoginCommand(id, btn) {
+  try {
+    const v = await apiJson('/api/settings');
+    const a = v.accounts.find((x) => x.id === id);
+    if (!a) throw new Error(_t('Účet už v nastavení není.'));
+    await copyText(loginCommand(a.configDir), btn, _t('Příkaz je ve schránce – vložte ho do terminálu a napište /login.'));
+  } catch (e) { setStatus(e.message); }
+}
+async function recheckAccounts(btn) {
+  btn.disabled = true;
+  setStatus(_t('Ověřuji účty…'), true);
+  try {
+    await api('/api/accounts/refresh', { method: 'POST' });
+    await loadState();
+    const b = sendBlock();
+    const text = b && b.kind === 'account' ? _t('Účet {0} stále nejde použít: {1}', b.account.label, b.reason) : _t('Účet je připravený.');
+    setStatus(text);
+    announce(text);
+  } catch (e) { setStatus(e.message); }
+  finally { btn.disabled = false; }
 }
 
 function renderProjects() {
@@ -240,6 +349,7 @@ function renderProjects() {
   for (const p of S.projects) {
     const o = el('option', null, p.exists ? p.label : _t('{0} (chybí)', p.label));
     o.value = p.id; o.disabled = !p.exists; o.selected = p.id === cur;
+    if (!p.exists) o.title = _t('Složka projektu neexistuje – opravte ji v Nastavení → Projekty.');
     sel.appendChild(o);
   }
   sel.disabled = !!S.run;
@@ -2287,10 +2397,6 @@ function setRunning(on) {
   renderQueue();
 }
 
-/**
- * Odeslat. Když Claude pracuje: target 'now' = do běžícího tahu (Claude ji přečte na nejbližším předělu),
- * 'queue' = do fronty (odešle se po dokončení).
- */
 /** Odeslání se nepovedlo: text i přílohy zpět (pole se přepíše jen když je prázdné), ať se nic neztratí. */
 function restoreInput(prompt, files) {
   const ta = $('#prompt');
@@ -2304,7 +2410,18 @@ function restoreInput(prompt, files) {
   saveDraft();
 }
 
+/**
+ * Odeslat. Když Claude pracuje: target 'now' = do běžícího tahu (Claude ji přečte na nejbližším předělu),
+ * 'queue' = do fronty (odešle se po dokončení).
+ */
 function send(target = 'now') {
+  if (!S.run && sendBlock()) { // účet/projekt nejde použít: text zůstane v poli, poznámka pod ním řekne proč
+    renderSendBlock();
+    const n = $('#composer-block');
+    announce(n.firstChild.textContent, 'assertive');
+    n.querySelector('button')?.focus();
+    return;
+  }
   setTimeout(() => { saveDraft(); autoGrow(); }, 0); // odeslaný text už není koncept
   const ta = $('#prompt');
   if (S.pending.some((a) => a.status === 'uploading')) { S.attachNotice = _t('Počkejte, až se přílohy nahrají.'); renderAttachments(); return; }
@@ -3946,6 +4063,7 @@ function renderSettingsAccountsFull(view) {
   for (const a of view.accounts) {
     const st = accountById(a.id) || {};
     const li = el('li', 'set-item set-item--wrap');
+    li.dataset.account = a.id;
     const sw = el('i', 'swatch'); sw.style.background = a.accent; li.appendChild(sw);
     const main = el('div', 'set-item-main');
     main.appendChild(el('span', 'set-item-label', a.label + (a.id === view.defaultAccount ? _t(' (výchozí)') : '')));
@@ -3955,7 +4073,7 @@ function renderSettingsAccountsFull(view) {
     li.appendChild(el('span', st.ok ? 'set-badge' : 'set-badge set-badge--bad', st.ok ? _t('ověřen') : st.error === 'Ověřuji…' ? _t('ověřuji') : _t('nepřihlášen')));
     if (!st.ok) {
       const cmd = loginCommand(a.configDir);
-      const copy = button(_t('Příkaz pro přihlášení'), 'btn-ghost btn-small', () => copyText(cmd, copy, _t('Příkaz je ve schránce – vložte ho do terminálu a napište /login.')));
+      const copy = button(_t('Příkaz pro přihlášení'), 'btn-ghost btn-small login-cmd', () => copyText(cmd, copy, _t('Příkaz je ve schránce – vložte ho do terminálu a napište /login.')));
       copy.title = cmd;
       li.appendChild(copy);
     }
@@ -4342,12 +4460,9 @@ async function main() {
       await new Promise((r) => setTimeout(r, 1000));
       st = await loadState();
     }
-    const cur = accountById(S.account);
-    if (cur && !cur.ok) {
-      const alt = otherAccount(S.account);
-      showBanner('err', [el('strong', null, _t('Účet {0} není dostupný: ', cur.label)), document.createTextNode(_tr(cur.error || ''))],
-        alt ? [button(_t('Použít {0}', alt.label), 'btn-accent', () => switchAccount(alt.id))] : []);
-    }
+    // Nedostupný účet či projekt: návod je v prázdné konverzaci (renderSetupCard) a pod polem (renderSendBlock), banner netřeba.
+    const b = sendBlock();
+    if (b) announce(b.kind === 'account' ? _t('Účet {0} zatím nejde použít: {1}', b.account.label, b.reason) : _t('Složka projektu „{0}“ neexistuje.', b.project.label), 'assertive');
     await Promise.all([loadSessions(), loadGit()]);
   } catch (e) {
     showError(_t('Aplikace nemůže načíst stav'), e.message);

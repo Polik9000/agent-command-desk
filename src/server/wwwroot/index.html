@@ -77,6 +77,12 @@
           <h2 class="empty-title">Co dnes uděláme</h2>
           <p class="empty-text">Napište zadání. Režim <strong>Plán</strong> nejdřív navrhne postup a nic nezmění,
             režim <strong>Auto</strong> rovnou pracuje.</p>
+          <div class="setup-card" id="setup-card" hidden>
+            <h3 class="eyebrow" id="setup-title">Než začneme</h3>
+            <p class="setup-reason" id="setup-reason"></p>
+            <ol class="setup-steps" id="setup-steps"></ol>
+            <div class="setup-actions" id="setup-actions"></div>
+          </div>
         </div>
       </section>
 
@@ -93,6 +99,7 @@
           <ul class="slash-list" id="slash-list" role="listbox" aria-label="Příkazy a skilly" hidden></ul>
           <p class="sr-only" id="slash-status" aria-live="polite"></p>
         </div>
+        <p class="composer-block" id="composer-block" hidden></p>
         <div class="composer-bar">
           <fieldset class="seg seg-mode" id="modes">
             <legend class="sr-only">Režim</legend>
