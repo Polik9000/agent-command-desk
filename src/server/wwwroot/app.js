@@ -473,12 +473,16 @@ function nestedAgent(ev, run) {
   if (ev.type === 'tool_use') { a.t.nm.textContent = agentTitle(a, ev.input, run); a.t.sm.textContent = ''; }
 }
 
+/** Effort pro člověka (hodnota pro Claude Code zůstává low/medium/…). */
+const EFFORT_LABEL = { low: _t('nízký'), medium: _t('střední'), high: _t('vysoký'), xhigh: _t('velmi vysoký'), max: _t('maximální') };
+const effortLabel = (e) => (e ? EFFORT_LABEL[e] || e : _t('Výchozí'));
+
 function renderRunOpts() {
   const sum = $('#runopts-summary');
   if (!sum) return;
   const custom = S.model || S.effort;
   const orch = currentOrch() === 'auto';
-  sum.textContent = (custom ? `${modelLabel(S.model)} · ${S.effort || _t('výchozí')}` : _t('Model: výchozí')) + (chromeOn() ? ' · Chrome' : '')
+  sum.textContent = (custom ? `${modelLabel(S.model)} · ${S.effort ? effortLabel(S.effort) : _t('výchozí')}` : _t('Model: výchozí')) + (chromeOn() ? ' · Chrome' : '')
     + (orch ? _t(' · Orchestrace') : '');
   sum.classList.toggle('is-custom', !!custom || orch);
   $('#orch').value = currentOrch();
@@ -486,10 +490,10 @@ function renderRunOpts() {
   // Volby a předvolby se staví jen jednou: přestavění by zrušilo fokus a klik by vypadal jako klik mimo panel.
   if (!box.childElementCount) {
     for (const m of S.models) { const o = el('option', null, m.label); o.value = m.id; ms.appendChild(o); }
-    for (const e of S.efforts) { const o = el('option', null, e || _t('Výchozí')); o.value = e; es.appendChild(o); }
+    for (const e of S.efforts) { const o = el('option', null, effortLabel(e)); o.value = e; es.appendChild(o); }
     for (const p of PRESETS.filter((x) => !x.model || S.models.some((m) => m.id === x.model))) {
       const b = button(p.label, 'btn-ghost btn-small', () => setRunOpts(p.model, p.effort));
-      b.title = `${modelLabel(p.model)} · effort ${p.effort || _t('výchozí')}`;
+      b.title = `${modelLabel(p.model)} · ${_t('effort')} ${p.effort ? effortLabel(p.effort) : _t('výchozí')}`;
       b.dataset.model = p.model; b.dataset.effort = p.effort;
       box.appendChild(b);
     }
@@ -1357,7 +1361,7 @@ function paletteActions() {
     ...PRESETS.filter((x) => !x.model || S.models.some((m) => m.id === x.model))
       .map((p) => ({ label: _t('Model: {0}', p.label), meta: `${modelLabel(p.model)} · ${p.effort || _t('výchozí')}`, run: () => setRunOpts(p.model, p.effort) })),
     { label: _t('Přiložit soubory'), run: () => $('#file-input').click() },
-    { label: _t('Změny v gitu'), meta: _t('komentáře k řádkům'), run: () => openGit() },
+    { label: _t('Změny v projektu'), meta: _t('git, komentáře k řádkům'), run: () => openGit() },
     { label: _t('Přehled sezení'), meta: _t('soubory, úkoly, agenti, MCP'), run: () => openOverview() },
     { label: _t('Režim Úpravy'), meta: _t('úpravy souborů bez ptaní, příkazy se ptají'), run: () => setMode('acceptEdits') },
     { label: _t('Otázka bokem'), meta: _t('nezapíše se do sezení'), run: () => openSide() },
@@ -1371,8 +1375,8 @@ function paletteActions() {
     { label: _t('Hledat v konverzaci'), meta: 'Ctrl+F', run: () => openFind() },
     { label: _t('Soubory projektu'), meta: _t('hledání a náhled'), run: () => openFiles() },
     { label: _t('Nastavení'), run: () => openSettings() },
-    { label: _t('Statistiky a limit účtu'), run: () => openStats() },
-    { label: _t('Statistiky v čase'), meta: _t('grafy, CSV'), run: () => { openStats(); selectStatsTab(true); } },
+    { label: _t('Statistiky'), meta: _t('tokeny, cena, limit účtu'), run: () => openStats() },
+    { label: _t('Statistiky – historie'), meta: _t('grafy, CSV'), run: () => { openStats(); selectStatsTab(true); } },
     { label: document.fullscreenElement ? _t('Ukončit celou obrazovku') : _t('Celá obrazovka'), run: () => toggleFullscreen() },
     ...[['dark', _t('Tmavý')], ['light', _t('Světlý')], ['system', _t('Podle systému')]].map(([v, l]) =>
       ({ label: _t('Motiv: {0}', l), run: () => window.acdTheme && window.acdTheme.set(v) })),
@@ -3092,9 +3096,14 @@ function handleEvent(ev, run, state) {
       rememberCommands(ev);
       rememberMcp(ev, run);
       markCurrentSession();
-      $('#foot-model').textContent = `${ev.model || ''} • ${ev.permissionMode || ''}`
-        + (run.effort ? _t(' • effort {0} (požadováno)', run.effort) : '') + ` • v${ev.version || ''}`
-        + (run.warm ? _t(' • navázáno na běžící proces') : '') + mcpFoot(ev.mcpServers);
+      { // Patička: jen model (a selhání MCP); podrobnosti (režim, effort, verze, MCP) v title a v Přehledu sezení.
+        const fm = $('#foot-model');
+        const failed = Array.isArray(ev.mcpServers) ? ev.mcpServers.filter((s) => s.status === 'failed').length : 0;
+        fm.textContent = (ev.model || '') + (failed ? _t(' • MCP: {0} selhalo', failed) : '');
+        fm.title = `${ev.model || ''} • ${ev.permissionMode || ''}`
+          + (run.effort ? _t(' • effort {0} (požadováno)', run.effort) : '') + ` • v${ev.version || ''}`
+          + (run.warm ? _t(' • navázáno na běžící proces') : '') + mcpFoot(ev.mcpServers);
+      }
       setStatus(run.mode === 'plan' ? _t('Claude plánuje…') : _t('Claude pracuje…'), true);
       break;
     case 'text_delta': {
@@ -3207,7 +3216,7 @@ function handleEvent(ev, run, state) {
       break;
     case 'plan':
       run.sawPlan = true;
-      showPlanCard(ev.content, _t('Plán ke schválení'));
+      showPlanCard(ev.content, _t('Plán čeká na schválení'));
       break;
     case 'result': {
       run.resultText = ev.result;
@@ -3248,7 +3257,7 @@ function handleEvent(ev, run, state) {
         PR.stopped = ev.stopped ? _t('Zastaveno.') : run.limitShown ? _t('Přerušeno limitem účtu.') : _t('Claude skončil před koncem seznamu – pokračujte další zprávou.');
       renderProgress();
       // Plan bez souboru plánu → plán je text odpovědi.
-      if (run.mode === 'plan' && !run.sawPlan && !ev.stopped && !run.resultError && run.resultText) showPlanCard(null, _t('Plán je výše – schválit?'), run.resultText);
+      if (run.mode === 'plan' && !run.sawPlan && !ev.stopped && !run.resultError && run.resultText) showPlanCard(null, _t('Plán čeká na schválení (text plánu je výše)'), run.resultText);
       if (ev.kept) setTimeout(loadContext, 300);
       break;
     case 'error':
@@ -4473,7 +4482,6 @@ async function main() {
   $('#prompt').addEventListener('input', () => { clearTimeout(DR.timer); DR.timer = setTimeout(saveDraft, 400); });
   $('#prompt').addEventListener('click', updateSlash);
   $('#prompt').addEventListener('blur', closeSlash);
-  $('#notify-toggle').addEventListener('click', toggleNotify);
   renderNotifyToggle();
   window.addEventListener('focus', () => { if (S.attention) { S.attention = false; applyAccent(); } });
   $('#stop').addEventListener('click', stop);

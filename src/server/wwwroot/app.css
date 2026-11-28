@@ -58,8 +58,7 @@ body {
   .top .controls { flex-wrap: nowrap; min-width: 0; }
   .top .controls > * { flex-shrink: 0; }
   .top .controls > .git { flex: 0 1 auto; min-width: 3rem; }
-  .top .controls > .field { flex-shrink: 1; min-width: 0; }
-  .top select { max-width: 14rem; min-width: 6rem; text-overflow: ellipsis; }
+  .top select { max-width: 14rem; text-overflow: ellipsis; }
 }
 .controls { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 
@@ -271,6 +270,8 @@ textarea::placeholder { color: var(--gray-3); }
 .drop-hint span { font: 700 1.4rem/1.3 var(--font-head); color: var(--fg); background: var(--gray-1); padding: var(--space-3) var(--space-4); border-radius: var(--radius-card); }
 
 .composer-bar { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+/* Akce (Otázka bokem, Přiložit, Zastavit, Do fronty, Odeslat) se zalamují jako celek – Odeslat se neodtrhne od ostatních */
+.composer-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 .status { flex: 1; font: 700 var(--fs-small)/1.3 var(--font-head); letter-spacing: .04em; color: var(--text-muted); min-width: 4rem; }
 .status .spin::before { content: var(--spinner); }
 .status .spin { display: inline-block; color: var(--accent-ink); animation: pulse 1.2s steps(4) infinite; margin-right: .5em; }
