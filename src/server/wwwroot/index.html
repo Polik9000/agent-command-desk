@@ -232,7 +232,7 @@
     <section class="set-section" aria-labelledby="set-notify-title">
       <h3 class="eyebrow" id="set-notify-title">Oznámení</h3>
       <div class="set-row">
-        <button type="button" class="btn btn-ghost btn-small notify-toggle" id="set-notify" aria-pressed="false">Oznámení: vypnuto</button>
+        <button type="button" class="btn btn-ghost btn-small notify-toggle" id="set-notify">Oznámení: vypnuto</button>
         <span class="set-hint">Jen když okno není aktivní.</span>
       </div>
       <fieldset class="set-checks" id="set-notify-kinds">
@@ -355,6 +355,7 @@
   </dialog>
 
   <div class="sr-only" id="announce" aria-live="assertive" aria-atomic="true"></div>
+  <div class="sr-only" id="announce-polite" aria-live="polite" aria-atomic="true"></div>
 
   <dialog class="dialog dialog--wide" id="filesdlg" aria-labelledby="files-title">
     <div class="dialog-head">
@@ -391,7 +392,7 @@
     <button type="button" class="foot-btn foot-overview" id="foot-overview" aria-haspopup="dialog" title="Upravené soubory, úkoly, agenti a MCP servery tohoto sezení">Přehled sezení</button>
     <span id="foot-model"></span>
     <button type="button" class="foot-btn foot-stats" id="foot-cost" aria-haspopup="dialog" hidden title="Statistiky: tokeny, odhad ceny API a limit účtu"></button>
-    <button type="button" class="foot-btn notify-toggle" id="notify-toggle" aria-pressed="false">Oznámení: vypnuto</button>
+    <button type="button" class="foot-btn notify-toggle" id="notify-toggle">Oznámení: vypnuto</button>
   </footer>
 </body>
 </html>

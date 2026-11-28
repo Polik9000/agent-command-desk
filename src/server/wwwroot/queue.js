@@ -12,7 +12,7 @@
     limit: _t('Účet narazil na limit.'),
     plan: _t('Plán čeká na schválení.'),
     context: _t('Fronta patří k jinému sezení, účtu nebo projektu.'),
-    manual: 'Pozastaveno.',
+    manual: _t('Pozastaveno.'),
   };
 
   class MessageQueue {
@@ -112,4 +112,55 @@
 
   MessageQueue.MAX_ITEMS = MAX_ITEMS;
   root.MessageQueue = MessageQueue;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* Čisté pomocné funkce rozhraní bez DOM (testy: tests/queue.test.mjs): kontrast barev účtu, posun nadpisů z Markdownu. */
+(function (root) {
+  /** '#rgb' | '#rrggbb' | 'rgb(r, g, b)' → [r, g, b] nebo null. */
+  function parseColor(s) {
+    s = String(s || '').trim();
+    let m = /^#([0-9a-f]{3})$/i.exec(s);
+    if (m) return [...m[1]].map((c) => parseInt(c + c, 16));
+    m = /^#([0-9a-f]{6})$/i.exec(s);
+    if (m) return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+    m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(s);
+    return m ? [+m[1], +m[2], +m[3]].map((v) => Math.min(255, v)) : null;
+  }
+  const hex = (rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+  /** Relativní jas podle WCAG. */
+  function luminance(rgb) {
+    const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  function contrast(a, b) {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  /** Barva textu na akcentu: černá, nebo bílá – podle vyššího kontrastu. */
+  function onAccent(accent) {
+    const a = parseColor(accent);
+    if (!a) return '#000';
+    return contrast(a, [0, 0, 0]) >= contrast(a, [255, 255, 255]) ? '#000' : '#fff';
+  }
+  /**
+   * Akcent jako text na pozadí motivu (min. 4,5 : 1). Tmavý motiv: akcent sám, jinak zesvětlený; světlý motiv: výchozí
+   * theme.css míchá 45 % akcentu s černou (zde aproximace, s rezervou), jinak se ztmaví.
+   * @returns {{color: string, adjusted: boolean}|null} adjusted=false → ponechat výchozí hodnotu z theme.css
+   */
+  function accentInk(accent, bg, light) {
+    const a = parseColor(accent), b = parseColor(bg);
+    if (!a || !b) return null;
+    const toward = light ? [0, 0, 0] : [255, 255, 255];
+    const base = light ? mix(a, [0, 0, 0], 0.55) : a;
+    if (contrast(base, b) >= (light ? 5 : 4.5)) return { color: hex(base), adjusted: false };
+    for (let t = 0.05; t <= 1.0001; t += 0.05) {
+      const c = mix(base, toward, t);
+      if (contrast(c, b) >= 4.5) return { color: hex(c), adjusted: true };
+    }
+    return { color: hex(toward), adjusted: true };
+  }
+  /** Nadpis z Markdownu v konverzaci: o dvě úrovně níž (h1 → h3 … nejvýš h6), aby nepřebíjel nadpisy stránky. */
+  const shiftHeading = (level) => Math.min(6, Math.max(1, level) + 2);
+  root.AcdUtil = { parseColor, luminance, contrast, onAccent, accentInk, shiftHeading };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -13,7 +13,7 @@
   const fmt = (s, args) => (args.length ? s.replace(/\{(\d+)\}/g, (m, i) => (i < args.length ? String(args[i]) : m)) : s);
 
   /** Text v kódu: v češtině klíč, v angličtině překlad (chybí-li, česky). */
-  function _t(key, ...args) { return fmt(lang === 'en' && key in EN ? EN[key] : key, args); }
+  function _t(key, ...args) { return fmt(lang === 'en' && Object.hasOwn(EN, key) ? EN[key] : key, args); }
 
   // Hlášky serveru: přesná shoda, jinak vzory z klíčů s {n}; zachycené části se překládají znovu.
   let patterns = null;
@@ -31,7 +31,7 @@
   }
   function tr(msg) {
     if (lang !== 'en' || typeof msg !== 'string' || !msg) return msg;
-    if (msg in EN) return EN[msg];
+    if (Object.hasOwn(EN, msg)) return EN[msg];
     if (cache.has(msg)) return cache.get(msg);
     if (!patterns) buildPatterns();
     let out = msg;
@@ -56,12 +56,12 @@
       const p = n.parentElement;
       if (p && /^(SCRIPT|STYLE)$/.test(p.tagName)) continue;
       const t = norm(n.data);
-      if (t && t in EN) n.data = n.data.replace(/\S[\s\S]*\S|\S/, () => EN[t]); // okolní mezery zůstanou
+      if (t && Object.hasOwn(EN, t)) n.data = n.data.replace(/\S[\s\S]*\S|\S/, () => EN[t]); // okolní mezery zůstanou
     }
     for (const el of node.querySelectorAll('[title],[placeholder],[aria-label],[alt]')) {
       for (const a of ['title', 'placeholder', 'aria-label', 'alt']) {
         const v = el.getAttribute(a);
-        if (v && norm(v) in EN) el.setAttribute(a, EN[norm(v)]);
+        if (v && Object.hasOwn(EN, norm(v))) el.setAttribute(a, EN[norm(v)]);
       }
     }
   }
