@@ -132,16 +132,24 @@ function setupMarkdown() {
   if (window.marked) marked.setOptions({ gfm: true, breaks: false });
   if (window.hljs) hljs.configure({ ignoreUnescapedHTML: true });
 }
-function renderMd(target, text, highlight) {
+/** Markdown → vyčištěný DocumentFragment (bez marked/DOMPurify jen text). Používá ho celé i postupné vykreslení. */
+function mdFragment(text, highlight) {
   const html = window.marked ? marked.parse(text || '') : null;
+  const box = document.createElement('div'); // odpojený: obsah se zpracuje stejně jako dřív přes innerHTML bubliny
   if (html != null && window.DOMPurify) {
-    target.innerHTML = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style'] });
+    box.innerHTML = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style'] });
     // Nadpisy z Markdownu nejsou nadpisy stránky: h1 → úroveň 3 … (nejvýš 6). Značka i vzhled zůstávají, mění se jen aria-level.
-    for (const h of target.querySelectorAll('h1, h2, h3, h4, h5, h6')) h.setAttribute('aria-level', String(AcdUtil.shiftHeading(+h.tagName[1])));
+    for (const h of box.querySelectorAll('h1, h2, h3, h4, h5, h6')) h.setAttribute('aria-level', String(AcdUtil.shiftHeading(+h.tagName[1])));
   } else {
-    target.textContent = text || '';
+    box.textContent = text || '';
   }
-  if (highlight && window.hljs) target.querySelectorAll('pre code').forEach((c) => { try { hljs.highlightElement(c); } catch { } });
+  if (highlight && window.hljs) box.querySelectorAll('pre code').forEach((c) => { try { hljs.highlightElement(c); } catch { } });
+  const frag = document.createDocumentFragment();
+  frag.append(...box.childNodes);
+  return frag;
+}
+function renderMd(target, text, highlight) {
+  target.replaceChildren(mdFragment(text, highlight));
 }
 
 /* ---------- Pomocné ---------- */
@@ -1001,7 +1009,34 @@ function setClaudeText(m, text, highlight, partial) {
   const clean = Review.progressMarks(text, partial).clean; // značky průběhu se nezobrazují
   RAW.set(m.node, clean);
   renderMd(m.body, clean, highlight);
+  m.stable = ''; m.tail = null; // celé vykreslení: postupné (renderStreamText) začne znovu od začátku
   m.node.hidden = !clean.trim(); // odpověď jen se značkou = žádná bublina
+}
+/**
+ * Rozepsaná odpověď (PERF-001): hotová část (do AcdUtil.stableCut) se vykreslí jen jednou a zůstane v DOM,
+ * při každém vykreslení se přepíše jen rozepsaný konec (m.tail). DOM bubliny zůstává plochý.
+ */
+function renderStreamText(m, text) {
+  const clean = Review.progressMarks(text, true).clean;
+  RAW.set(m.node, clean);
+  m.node.hidden = !clean.trim();
+  if (m.stable == null || !clean.startsWith(m.stable)) { m.body.replaceChildren(); m.stable = ''; m.tail = null; } // nečekaná změna → od začátku
+  for (const n of m.tail || []) n.remove();
+  const cut = Math.max(m.stable.length, AcdUtil.stableCut(clean));
+  if (cut > m.stable.length) {
+    m.body.appendChild(mdFragment(clean.slice(m.stable.length, cut), false));
+    m.stable = clean.slice(0, cut);
+  }
+  const tail = mdFragment(clean.slice(cut), false);
+  m.tail = [...tail.childNodes];
+  m.body.appendChild(tail);
+}
+/** Je ve výběru některý uzel rozepsaného konce bubliny? (Výběr v hotové části vykreslování nebrzdí.) */
+function selectionInTail(m) {
+  const s = window.getSelection();
+  if (!s || s.isCollapsed || !s.rangeCount || !m.tail) return false;
+  const r = s.getRangeAt(0);
+  return m.tail.some((n) => r.intersectsNode(n));
 }
 async function copyText(text, btn, done) {
   btn.dataset.label ??= btn.textContent;
@@ -1886,10 +1921,9 @@ function textBlock(state, messageId, index) {
   }
   return b;
 }
-/* Průběžné vykreslení streamované odpovědi: nejvýš jednou za STREAM_RENDER_MS (celý text se při každém vykreslení
-   znovu parsuje a čistí). Je-li v bublině označený text, vykreslení počká, až výběr zmizí (nebo odpověď skončí). */
+/* Průběžné vykreslení streamované odpovědi: nejvýš jednou za STREAM_RENDER_MS; hotová část se vykreslí jen jednou
+   (renderStreamText). Je-li označený text v rozepsaném konci, vykreslení počká, až výběr zmizí (nebo odpověď skončí). */
 const STREAM_RENDER_MS = 120;
-const selectionIn = (node) => { const s = window.getSelection(); return !!s && !s.isCollapsed && s.rangeCount > 0 && node.contains(s.getRangeAt(0).commonAncestorContainer); };
 function scheduleRender(b) {
   if (b.pending) return;
   b.pending = true;
@@ -1897,10 +1931,10 @@ function scheduleRender(b) {
 }
 function renderStreaming(b) {
   if (!b.pending) return;
-  if (selectionIn(b.body)) { b.timer = setTimeout(() => renderStreaming(b), 250); return; }
+  if (selectionInTail(b)) { b.timer = setTimeout(() => renderStreaming(b), 250); return; }
   b.pending = false;
   b.renderedAt = performance.now();
-  setClaudeText(b, b.raw, false, true);
+  renderStreamText(b, b.raw);
   scrollDown();
 }
 /** Hned vykreslit rozepsaný text (konec odpovědi) – i přes výběr. */
@@ -1908,7 +1942,7 @@ function flushRender(b) {
   if (!b.pending) return;
   clearTimeout(b.timer);
   b.pending = false;
-  setClaudeText(b, b.raw, false, true);
+  renderStreamText(b, b.raw);
 }
 
 /** Vykreslí událost běhu. Stav běhu (run) upravuje RunEvents.reduce v run-events.js; tady je jen DOM a globální stav okna. */
