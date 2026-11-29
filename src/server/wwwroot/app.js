@@ -249,7 +249,7 @@ function renderAccounts() {
     const span = el('span');
     span.appendChild(el('i', 'swatch'));
     span.appendChild(document.createTextNode(a.label));
-    label.title = a.ok ? a.email : _tr(a.error || '');
+    label.title = a.ok ? accountWho(a) : _tr(a.error || '');
     if (label.dataset.unavailable) {
       // Důvod nejen v title: znak pro oko, text pro čtečku; kliknutí otevře návod k přihlášení.
       const warn = el('b', 'chip-warn', '!');
@@ -1936,7 +1936,7 @@ function renderSettingsAccounts() {
     const sw = el('i', 'swatch'); sw.style.background = a.accent; li.appendChild(sw);
     const main = el('div', 'set-item-main');
     main.appendChild(el('span', 'set-item-label', a.label));
-    main.appendChild(el('span', 'set-item-path', a.ok ? a.email : _tr(a.error || '')));
+    main.appendChild(el('span', 'set-item-path', a.ok ? accountWho(a) : _tr(a.error || '')));
     li.appendChild(main);
     li.appendChild(el('span', a.ok ? 'set-badge' : 'set-badge set-badge--bad', a.ok ? _t('ověřen') : _t('nedostupný')));
     ul.appendChild(li);
@@ -2125,6 +2125,8 @@ function setupSettings() {
   $('#settings').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }); // klik na pozadí
   $('#set-add').addEventListener('submit', addProjectSubmit);
   $('#set-add-account').addEventListener('submit', addAccountSubmit);
+  $('#acc-auth').addEventListener('change', renderAccountAuthFields);
+  renderAccountAuthFields();
   $('#acc-color').addEventListener('input', renderAccentPreview);
   renderAccentPreview();
   $('#set-fullscreen').addEventListener('click', toggleFullscreen);
@@ -4199,6 +4201,11 @@ async function setDefaultProject(p) {
     setMsg(_t('Výchozí projekt: „{0}“ – otevře se při příštím spuštění.', p.label));
   } catch (e) { setMsg(e.message, 'err'); }
 }
+/** Kdo je účet: e-mail přihlášení, u účtu s API klíčem „API klíč …abcd“ (klíč sám se do okna nikdy nedostane). */
+function accountWho(a) {
+  if (a.auth === 'apiKey') return a.keyHint ? _t('API klíč {0}', a.keyHint) : _t('API klíč nezadán');
+  return a.email || a.expectedEmail || '';
+}
 function loginCommand(dir) {
   return navigator.userAgent.includes('Windows') ? `$env:CLAUDE_CONFIG_DIR = "${dir}"; claude` : `CLAUDE_CONFIG_DIR="${dir}" claude`;
 }
@@ -4212,11 +4219,17 @@ function renderSettingsAccountsFull(view) {
     const sw = el('i', 'swatch'); sw.style.background = a.accent; li.appendChild(sw);
     const main = el('div', 'set-item-main');
     main.appendChild(el('span', 'set-item-label', a.label + (a.id === view.defaultAccount ? _t(' (výchozí)') : '')));
-    main.appendChild(el('span', 'set-item-path', `${a.expectedEmail} · ${a.configDir}`));
+    main.appendChild(el('span', 'set-item-path', `${accountWho(a)} · ${a.configDir}`));
     if (!st.ok && st.error) main.appendChild(el('span', 'set-item-path set-item-err', _tr(st.error)));
     li.appendChild(main);
-    li.appendChild(el('span', st.ok ? 'set-badge' : 'set-badge set-badge--bad', st.ok ? _t('ověřen') : st.error === 'Ověřuji…' ? _t('ověřuji') : _t('nepřihlášen')));
-    if (!st.ok) {
+    const isKey = a.auth === 'apiKey';
+    li.appendChild(el('span', st.ok ? 'set-badge' : 'set-badge set-badge--bad', st.ok ? _t('ověřen') : st.error === 'Ověřuji…' ? _t('ověřuji')
+      : isKey && !a.keyHint ? _t('bez klíče') : isKey ? _t('nedostupný') : _t('nepřihlášen')));
+    if (isKey) {
+      const k = button(a.keyHint ? _t('Změnit API klíč') : _t('Zadat API klíč'), 'btn-ghost btn-small login-cmd', () => startKeyEdit(li, a));
+      k.disabled = !!S.run && S.run.account === a.id;
+      li.appendChild(k);
+    } else if (!st.ok) {
       const cmd = loginCommand(a.configDir);
       const copy = button(_t('Příkaz pro přihlášení'), 'btn-ghost btn-small login-cmd', () => copyText(cmd, copy, _t('Příkaz je ve schránce – vložte ho do terminálu a napište /login.')));
       copy.title = cmd;
@@ -4246,26 +4259,69 @@ function renderAccentPreview() {
   p.append(chip, document.createTextNode(' ' + _t('Kontrast textu na barvě {0} : 1.', ratio)
     + (U.contrast(rgb, U.parseColor(on)) < 4.5 ? ' ' + _t('Text na ní bude hůř čitelný – zvolte světlejší nebo tmavší odstín.') : '')));
 }
-async function changeAccount(method, id, body, okText) {
+/** Inline pole pro nový API klíč (heslo, Enter uloží, Esc zruší). Klíč jde jen na server, ve stránce nezůstává. */
+function startKeyEdit(li, a) {
+  const main = li.querySelector('.set-item-main');
+  if (main.querySelector('input')) return;
+  const input = el('input');
+  input.type = 'password'; input.maxLength = 320; input.autocomplete = 'off'; input.spellcheck = false; input.placeholder = 'sk-ant-…';
+  input.setAttribute('aria-label', _t('Nový API klíč účtu {0} (Enter uloží, Esc zruší)', a.label));
+  main.appendChild(input);
+  input.focus();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const v = input.value.trim();
+    input.value = '';
+    input.remove();
+    if (!save || !v) return;
+    await changeAccount('PUT', a.id, { apiKey: v }, _t('API klíč účtu „{0}“ uložen.', a.label), '/api-key');
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  // Bez zrušení při blur: klíč se často kopíruje z jiného okna.
+}
+async function changeAccount(method, id, body, okText, suffix = '') {
   const m = $('#set-accounts-msg');
   try {
-    const view = await apiJson(id ? `/api/settings/accounts/${encodeURIComponent(id)}` : '/api/settings/accounts', { method, body });
+    const view = await apiJson(id ? `/api/settings/accounts/${encodeURIComponent(id)}${suffix}` : '/api/settings/accounts', { method, body });
     m.dataset.kind = ''; m.textContent = okText;
     await loadState();
     if (!S.accounts.some((a) => a.id === S.account)) await switchAccount(S.accounts[0].id);
     renderSettingsAccountsFull(view);
     // Ověření běží na pozadí – chvíli obnovovat stav.
-    for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 2500)); await loadState(); if ($('#settings').open) renderSettingsAccountsFull(await apiJson('/api/settings')); }
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 2500)); await loadState();
+      // Rozepsaný API klíč nepřekreslovat (smazal by se).
+      if ($('#settings').open && !$('#set-accounts input')) renderSettingsAccountsFull(await apiJson('/api/settings'));
+    }
     return view;
   } catch (e) { m.dataset.kind = 'err'; m.textContent = e.message; return null; }
 }
+/** Formulář nového účtu: e-mail pro přihlášení účtem Claude, nebo pole pro API klíč. */
+function renderAccountAuthFields() {
+  const key = $('#acc-auth').value === 'apiKey';
+  $('#acc-email-field').hidden = key; $('#acc-email').disabled = key; $('#acc-email').required = !key;
+  $('#acc-key-field').hidden = !key; $('#acc-key').disabled = !key; $('#acc-key').required = key;
+  if (!key) $('#acc-key').value = ''; // skrytý klíč ve stránce nenechávat
+}
 async function addAccountSubmit(e) {
   e.preventDefault();
-  const label = $('#acc-label').value.trim(), email = $('#acc-email').value.trim(), dir = $('#acc-dir').value.trim();
-  if (!label || !email || !dir) return;
-  const view = await changeAccount('POST', '', { label, expectedEmail: email, configDir: dir, accent: $('#acc-color').value },
-    _t('Účet „{0}“ přidán. Pokud v té složce ještě nejste přihlášený, zkopírujte příkaz pro přihlášení a v terminálu napište /login.', label));
+  const auth = $('#acc-auth').value === 'apiKey' ? 'apiKey' : 'login';
+  const label = $('#acc-label').value.trim(), email = $('#acc-email').value.trim(), dir = $('#acc-dir').value.trim(), key = $('#acc-key').value.trim();
+  if (!label || !dir || (auth === 'login' ? !email : !key)) return;
+  const body = auth === 'apiKey'
+    ? { label, auth, apiKey: key, configDir: dir, accent: $('#acc-color').value }
+    : { label, expectedEmail: email, configDir: dir, accent: $('#acc-color').value };
+  $('#acc-key').value = ''; // klíč jen v těle požadavku, ne v poli během ověřování
+  const view = await changeAccount('POST', '', body, auth === 'apiKey'
+    ? _t('Účet „{0}“ s API klíčem přidán. Platnost klíče se ukáže při prvním běhu.', label)
+    : _t('Účet „{0}“ přidán. Pokud v té složce ještě nejste přihlášený, zkopírujte příkaz pro přihlášení a v terminálu napište /login.', label));
   if (view) { $('#acc-label').value = ''; $('#acc-email').value = ''; $('#acc-dir').value = ''; }
+  else if (auth === 'apiKey') $('#acc-key').value = key; // chyba (např. složka) → klíč nepsat znovu
 }
 
 /* ---------- Hledat v konverzaci (Ctrl+F) – bez diakritiky, zvýraznění přes CSS Highlight API ---------- */

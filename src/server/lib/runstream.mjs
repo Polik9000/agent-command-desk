@@ -8,10 +8,11 @@ import { ev } from './parser.mjs';
  * @param {any} run běh z ClaudeRunner.start (EventEmitter s release/stop/ended)
  * @param {object} head pole úvodní události `run`
  * @param {Array<(e:any) => void>} [observers] další posluchači událostí (statistiky)
+ * @param {(s:string) => string} [redact] úprava textu před odesláním (uložené API klíče → „sk-ant-…“)
  */
-export function streamRun(res, run, head, observers = []) {
+export function streamRun(res, run, head, observers = [], redact = (s) => s) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' });
-  const send = (e) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(e)}\n\n`); };
+  const send = (e) => { if (!res.writableEnded) res.write(`data: ${redact(JSON.stringify(e))}\n\n`); };
   send(ev('run', head));
   run.on('event', send);
   for (const o of observers) run.on('event', o);

@@ -117,6 +117,11 @@ Běží na Windows a macOS (experimentálně). Rozhraní je **česky i anglicky*
 - **Projekty a účty v *Nastavení*** – přidání, přejmenování a odebrání projektů a volba výchozího; přidání a odebrání
   účtů (název, e-mail, složka Claude Code, barva). Nový účet se použije, až je ta složka přihlášená přesně zadaným
   e-mailem – *Příkaz pro přihlášení* zkopíruje příkaz pro terminál, pak napište `/login`.
+- **Účty s API klíčem** – místo přihlášení účtem Claude může účet použít API klíč Anthropic (při přidání *Přihlášení →
+  API klíč*; v konfiguraci `"auth": "apiKey"` bez `expectedEmail`). Klíč se zadá v *Nastavení*, uloží se jen do složky
+  stavu aplikace (`api-keys.json`, mimo konfiguraci a Git), procesu `claude` se předá jako `ANTHROPIC_API_KEY` a do okna
+  se už nevrací (jen `…abcd`). *Změnit API klíč* ho nahradí. Běhy se účtují podle spotřeby API; neplatný klíč se ukáže
+  při prvním běhu (`claude auth status` ho u služby neověřuje).
 - **Claude in Chrome** (volitelné, jen s `interactivePermissions`) – zaškrtávátko v panelu *Model* dovolí Claudovi
   ovládat váš Chrome přes rozšíření Claude in Chrome; každou akci v prohlížeči schvalujete v okně.
 - **Oznámení** – když Claude doběhne, ptá se, čeká plán nebo se narazí na limit a okno je na pozadí.
@@ -162,7 +167,7 @@ Běží na Windows a macOS (experimentálně). Rozhraní je **česky i anglicky*
    Vlastní složka se doporučuje i pro jediný účet (`CLAUDE_CONFIG_DIR=~/.claude` *není* totéž co výchozí nastavení a
    žádalo by o nové přihlášení).
 3. **Konfigurace:** zkopírujte `config.example.json` do `local/config.json` a upravte účty (id, label, `configDir`,
-   `expectedEmail`, barva `accent`) a projekty (id, label, `path`). Cesty mohou používat `~`, `%VAR%` nebo `$VAR` a každá
+   `expectedEmail`, barva `accent`; u účtu s API klíčem místo `expectedEmail` klíč `"auth": "apiKey"`) a projekty (id, label, `path`). Cesty mohou používat `~`, `%VAR%` nebo `$VAR` a každá
    může být pro konkrétní platformu: `{ "win32": "...", "darwin": "..." }`. Volitelné klíče:
 
    | Klíč | Význam |

@@ -111,6 +111,11 @@ Runs on Windows and macOS (experimental). The UI is in **Czech and English** –
 - **Projects and accounts in *Nastavení*** – add, rename, remove projects and pick the default one; add or remove
   accounts (name, e-mail, Claude Code folder, colour). A new account is used only once that folder is logged in with
   exactly that e-mail – *Příkaz pro přihlášení* copies the terminal command, then type `/login`.
+- **Accounts with an API key** – instead of a Claude login an account can use an Anthropic API key (*Přihlášení → API
+  klíč* when adding it; `"auth": "apiKey"` in the config, no `expectedEmail`). The key is entered in *Nastavení*, stored
+  only in the app state folder (`api-keys.json`, outside the config and Git), passed to `claude` as `ANTHROPIC_API_KEY`
+  and never sent back to the window (only `…abcd`). *Změnit API klíč* replaces it. Runs are billed by API usage; an
+  invalid key shows up on the first run (`claude auth status` does not check it with the service).
 - **Claude in Chrome** (optional, only with `interactivePermissions`) – a checkbox in the *Model* panel lets Claude
   control your Chrome through the Claude in Chrome extension; every browser action needs your approval in the window.
 - **Notifications** – when Claude finishes, asks, a plan waits or a limit is hit while the window is in the background.
@@ -156,7 +161,7 @@ Runs on Windows and macOS (experimental). The UI is in **Czech and English** –
    A dedicated folder is recommended even for a single account (`CLAUDE_CONFIG_DIR=~/.claude` is *not* the same as the
    default setup and would ask you to log in again).
 3. **Configure:** copy `config.example.json` to `local/config.json` and edit accounts (id, label, `configDir`,
-   `expectedEmail`, `accent` colour) and projects (id, label, `path`). Paths may use `~`, `%VAR%` or `$VAR`, and any path
+   `expectedEmail`, `accent` colour; or `"auth": "apiKey"` instead of `expectedEmail` for an API-key account) and projects (id, label, `path`). Paths may use `~`, `%VAR%` or `$VAR`, and any path
    can be per-platform: `{ "win32": "...", "darwin": "..." }`. Optional settings:
 
    | Key | Meaning |

@@ -2,6 +2,7 @@
 // Zápis z panelu Nastavení – pole `projects`, `defaultProject`, `accounts` a `defaultAccount` v konfiguraci.
 // Účet přidaný z UI je stejný allowlist jako ruční: vlastní složka Claude Code a očekávaný e-mail, který se ověřuje
 // (`claude auth status`) – jiný přihlášený účet se nepoužije (rozhodnutí uživatele 2026-11-27).
+// Účet s API klíčem (auth: "apiKey") má jen složku; klíč sem nepatří – ukládá ho server do apikeys.mjs.
 // Postup: přečíst surový JSON z disku → upravit projekty → ověřit stejnou validací jako při startu (parseConfig) →
 // zapsat atomicky (dočasný soubor + rename) se zálohou <config>.bak → v paměti nahradit cfg.projects.
 import { readFileSync, writeFileSync, renameSync, copyFileSync, statSync, realpathSync, unlinkSync } from 'node:fs';
@@ -66,10 +67,10 @@ export function checkProjectPath(cfg, input) {
  * @param {string} file @param {import('./config.mjs').Config} cfg
  * @param {{op:'add', label:unknown, path:unknown} | {op:'rename', id:string, label:unknown} | {op:'remove', id:string}
  *   | {op:'orchestrationDefault', mode:unknown}} change
- * @param {{isBusy?: (projectId: string) => boolean}} [opts]
+ * @param {{isBusy?: (projectId: string) => boolean, beforeWrite?: (id: string) => void}} [opts]
  * @returns {{id: string}}
  */
-export function changeProjects(file, cfg, change, { isBusy = () => false } = {}) {
+export function changeProjects(file, cfg, change, { isBusy = () => false, beforeWrite = (_id) => {} } = {}) {
   const text = readFileSync(file, 'utf8');
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   /** @type {any} */
@@ -105,13 +106,17 @@ export function changeProjects(file, cfg, change, { isBusy = () => false } = {})
   } else if (change.op === 'addAccount') {
     if (!Array.isArray(raw.accounts)) throw Object.assign(new Error('Konfigurace na disku nemá pole accounts.'), { status: 409 });
     if (raw.accounts.length >= MAX_ACCOUNTS) throw bad(`Nejvýš ${MAX_ACCOUNTS} účtů.`);
+    const auth = change.auth ?? 'login';
+    if (auth !== 'login' && auth !== 'apiKey') throw bad('Neznámý způsob přihlášení.');
     const label = checkLabel(change.label);
-    const email = checkEmail(change.expectedEmail);
+    const email = auth === 'login' ? checkEmail(change.expectedEmail) : '';
     const dir = checkAccountDir(cfg, change.configDir);
-    if (cfg.accounts.some((a) => a.expectedEmail.toLowerCase() === email)) throw bad('Účet s tímto e-mailem už je v seznamu.');
+    if (email && cfg.accounts.some((a) => a.expectedEmail.toLowerCase() === email)) throw bad('Účet s tímto e-mailem už je v seznamu.');
     id = slugId(label, new Set(raw.accounts.map((a) => a?.id)));
     const accent = typeof change.accent === 'string' && /^#[0-9a-f]{6}$/i.test(change.accent) ? change.accent : undefined;
-    raw.accounts.push({ id, label, configDir: dir, expectedEmail: email, ...(accent ? { accent } : {}) });
+    raw.accounts.push(auth === 'apiKey'
+      ? { id, label, auth, configDir: dir, ...(accent ? { accent } : {}) }
+      : { id, label, configDir: dir, expectedEmail: email, ...(accent ? { accent } : {}) });
   } else if (change.op === 'removeAccount') {
     if (!Array.isArray(raw.accounts)) throw Object.assign(new Error('Konfigurace na disku nemá pole accounts.'), { status: 409 });
     const i = raw.accounts.findIndex((a) => a && a.id === change.id);
@@ -134,6 +139,7 @@ export function changeProjects(file, cfg, change, { isBusy = () => false } = {})
 
   // Stejná validace jako při startu; spustitelný soubor claude se tu neřeší (nemění se).
   const next = parseConfig(raw, path.basename(file), { checkExe: false });
+  beforeWrite(id); // např. uložení API klíče nového účtu – selže-li, konfigurace se nemění
   const tmp = `${file}.tmp`;
   writeFileSync(tmp, JSON.stringify(raw, null, 2).replace(/\n/g, eol) + eol, { encoding: 'utf8', flag: 'w' });
   try {
@@ -181,6 +187,7 @@ export function checkAccountDir(cfg, input) {
 export const settingsView = (cfg) => ({
   projects: cfg.projects.map((p) => ({ id: p.id, label: p.label, path: p.pathFull })),
   defaultProject: cfg.defaultProject,
-  accounts: cfg.accounts.map((a) => ({ id: a.id, label: a.label, configDir: a.configDirFull, expectedEmail: a.expectedEmail, accent: a.accent })),
+  accounts: cfg.accounts.map((a) => ({ id: a.id, label: a.label, auth: a.auth, configDir: a.configDirFull, expectedEmail: a.expectedEmail,
+    accent: a.accent, keyHint: a.auth === 'apiKey' ? (cfg.apiKeys?.hint(a.id) ?? null) : null })),
   defaultAccount: cfg.defaultAccount,
 });

@@ -1,7 +1,8 @@
 # Security model
 
 Agent Command Desk is a local, single-user app. It runs the **unmodified** `claude` CLI under the user's own
-Claude Code login and never reads, copies or stores credentials.
+Claude Code login and never reads or copies Claude Code credentials. The only secret it stores is an Anthropic API key
+the user types in for an API-key account (see 29).
 
 1. **Loopback only.** The server binds to `127.0.0.1`; port from config (`0` = random).
 2. **Per-launch token.** 256 random bits on every start, handed to the window in the URL fragment (`#t=…`, never sent
@@ -19,7 +20,7 @@ Claude Code login and never reads, copies or stores credentials.
    array with `shell: false`, prompt via stdin. Permission mode is only `auto` or `plan` (with `interactivePermissions`
    also `default`, see 19), validated on the server; without `interactivePermissions` always `--permission-prompts none`; `bypassPermissions` and `--dangerously-skip-permissions` are never used.
    `CLAUDE*` and `ANTHROPIC_*` variables are removed from the child environment and `CLAUDE_CONFIG_DIR` is set from the
-   allowlist. Stop kills the whole process tree (`taskkill /T /F` on Windows, process group on macOS/Linux).
+   allowlist; only an account with `"auth": "apiKey"` gets `ANTHROPIC_API_KEY`, from its own stored key (see 29). Stop kills the whole process tree (`taskkill /T /F` on Windows, process group on macOS/Linux).
 7. **Allowlists.** Working directory only from `projects`, `CLAUDE_CONFIG_DIR` only from `accounts`; the client sends
    ids only. Each account has `expectedEmail`; the server checks `claude auth status --json` (email, config directory,
    sessions directory) and disables the account on any mismatch, so an unlisted account (e.g. a personal one) cannot be
@@ -119,3 +120,16 @@ Claude Code login and never reads, copies or stores credentials.
     session's `disallowedTools` apply to every worker. Worker models must be in the `models` allowlist (or `inherit`);
     names must start with `acd-`, and a user or project agent with the same name is never shadowed. Only worker names
     and models reach the browser, never their prompts.
+29. **API-key accounts (optional).** An account with `"auth": "apiKey"` has no `expectedEmail`; instead of a Claude
+    login it uses an Anthropic API key typed into *Nastavení* (`POST /api/settings/accounts` with `auth`/`apiKey`,
+    `PUT /api/settings/accounts/:id/api-key`; token + Origin like any other write). The key must look like `sk-ant-…`
+    and is stored only in `<state>/api-keys.json` (file mode 0600; on Windows the profile's ACL) – never in
+    `local/config.json`, its `.bak`, logs or any response: the window only ever gets the last four characters. It is set
+    as `ANTHROPIC_API_KEY` only for that account's `claude` processes (runs, `auth status`, `agents`); the account is
+    enabled only when `claude auth status` reports `authMethod: api_key` from `apiKeySource: ANTHROPIC_API_KEY`, the
+    config folder and a sessions folder inside it. `auth status` does not check the key with the service, so an
+    invalid key shows up as an error on the first run. Changing the key closes the account's waiting processes;
+    removing the account deletes its key (and a key whose account could not be written is deleted again). The app
+    creates the account folder itself (no terminal login is needed). As a second line of defence, stored keys are
+    replaced by `sk-ant-…` in the run stream (SSE) and in the server log, and anything key-shaped in `claude`'s stderr
+    is replaced the same way. An unreadable `api-keys.json` is copied to `api-keys.json.bad` before it is ever overwritten.

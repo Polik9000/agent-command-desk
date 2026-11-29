@@ -2,8 +2,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, rmSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { checkRequest, createSecret } from '../src/server/lib/guard.mjs';
@@ -306,4 +307,40 @@ test('soubory projektu: jen s tokenem, traversal 400, mimo seznam 404, neznámý
   assert.equal((await get('/api/projects/p/file?path=' + encodeURIComponent('local/config.json'))).status, 404);
   assert.equal((await get('/api/projects/nic/files')).status, 404);
   assert.match(JSON.parse((await get('/api/projects/p/file?path=package.json')).body).content, /agent-command-desk/);
+});
+
+test('Nastavení: účet s API klíčem – klíč se uloží mimo konfiguraci a nikdy se nevrátí; jen s tokenem a Origin', async () => {
+  const KEY = 'sk-ant-api03-securitytest_0123456789-WXYZ';
+  const send = (method, p, obj, headers = origin()) => {
+    const body = obj === undefined ? undefined : Buffer.from(JSON.stringify(obj));
+    const h = body ? { 'Content-Type': 'application/json', 'Content-Length': body.length } : {};
+    return req(method, p, { ...headers, ...h }, body);
+  };
+  const dir = path.join(os.tmpdir(), `acd-security-claude-api-${process.pid}`); // mimo projekty (ty jsou v repozitáři)
+  assert.equal((await send('POST', '/api/settings/accounts', { label: 'API', auth: 'apiKey', apiKey: KEY, configDir: dir }, { 'X-ACD-Token': TOKEN })).status, 403);
+  assert.equal((await send('POST', '/api/settings/accounts', { label: 'API', auth: 'apiKey', apiKey: 'heslo', configDir: dir })).status, 400);
+  const added = await send('POST', '/api/settings/accounts', { label: 'API', auth: 'apiKey', apiKey: KEY, configDir: dir });
+  assert.equal(added.status, 200, added.body);
+  assert.equal(added.body.includes(KEY), false);
+  const acc = JSON.parse(added.body).accounts.find((a) => a.id === 'api');
+  assert.equal(acc.auth, 'apiKey');
+  assert.equal(acc.keyHint, '…WXYZ');
+  for (const p of ['/api/settings', '/api/state', '/api/accounts'])
+    assert.equal((await req('GET', p, { 'X-ACD-Token': TOKEN })).body.includes(KEY), false, p);
+  assert.equal(readFileSync(path.join(stateDir, 'config.json'), 'utf8').includes(KEY), false);
+  assert.ok(readFileSync(path.join(stateDir, 'api-keys.json'), 'utf8').includes(KEY));
+
+  const KEY2 = 'sk-ant-api03-securitytest_9876543210-ABCD';
+  assert.equal((await send('PUT', '/api/settings/accounts/api/api-key', { apiKey: KEY2 }, { 'X-ACD-Token': TOKEN })).status, 403);
+  assert.equal((await send('PUT', '/api/settings/accounts/a/api-key', { apiKey: KEY2 })).status, 400, 'účet s přihlášením klíč nemá');
+  assert.equal((await send('PUT', '/api/settings/accounts/nic/api-key', { apiKey: KEY2 })).status, 404);
+  assert.equal((await send('PUT', '/api/settings/accounts/api/api-key', { apiKey: 'x' })).status, 400);
+  const changed = await send('PUT', '/api/settings/accounts/api/api-key', { apiKey: KEY2 });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.includes(KEY2), false);
+  assert.equal(JSON.parse(changed.body).accounts.find((a) => a.id === 'api').keyHint, '…ABCD');
+
+  assert.equal((await send('DELETE', '/api/settings/accounts/api')).status, 200);
+  assert.equal(readFileSync(path.join(stateDir, 'api-keys.json'), 'utf8').includes(KEY2), false, 'odebraný účet → klíč smazán');
+  rmSync(dir, { recursive: true, force: true }); // složku založilo ověření účtu
 });

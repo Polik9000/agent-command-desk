@@ -64,7 +64,7 @@
       hint: () => _t('Zkontrolujte, že je Claude Code nainstalovaný (v terminálu: claude --version) a že cesta claudeExe v local/config.json je správná.') },
     { re: /(please )?run \/login|not logged in|please (log|sign) ?in|invalid api key|oauth token (has )?expired|authentication[_ ](error|failed)|(api error|http|status)[: ]*401\b|není ověřen|není přihlášen/i, action: 'login',
       text: () => _t('Účet není přihlášený nebo přihlášení vypršelo.'),
-      hint: () => _t('Přihlaste účet znovu: Nastavení → Účty → Příkaz pro přihlášení, v terminálu pak /login.') },
+      hint: () => _t('Přihlaste účet znovu: Nastavení → Účty → Příkaz pro přihlášení, v terminálu pak /login. U účtu s API klíčem tam zadejte platný klíč.') },
     { re: /prompt is too long|context (length|window)|too many tokens|maximum context/i, action: 'new',
       text: () => _t('Konverzace se už nevejde do paměti modelu.'),
       hint: () => _t('Pošlete příkaz /compact (zhustí kontext), nebo začněte nové sezení.') },

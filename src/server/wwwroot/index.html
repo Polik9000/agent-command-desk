@@ -190,7 +190,12 @@
       <ul class="set-list" id="set-accounts"></ul>
       <form class="set-add" id="set-add-account">
         <label class="set-field"><span>Název</span><input id="acc-label" maxlength="60" required autocomplete="off" placeholder="např. Práce"></label>
-        <label class="set-field"><span>E-mail účtu</span><input id="acc-email" type="email" maxlength="200" required autocomplete="off" spellcheck="false"></label>
+        <label class="set-field"><span>Přihlášení</span><select id="acc-auth">
+          <option value="login">Účet Claude</option>
+          <option value="apiKey">API klíč</option>
+        </select></label>
+        <label class="set-field" id="acc-email-field"><span>E-mail účtu</span><input id="acc-email" type="email" maxlength="200" required autocomplete="off" spellcheck="false"></label>
+        <label class="set-field" id="acc-key-field" hidden><span>API klíč</span><input id="acc-key" type="password" maxlength="320" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" disabled></label>
         <label class="set-field set-field--wide"><span>Složka účtu Claude Code</span><input id="acc-dir" maxlength="1000" required autocomplete="off" spellcheck="false" placeholder="např. ~/.claude-prace nebo %USERPROFILE%\.claude-prace"></label>
         <label class="set-field set-field--color"><span>Barva</span><input id="acc-color" type="color" value="#7aa2ff" aria-describedby="acc-color-preview"></label>
         <p class="acc-preview" id="acc-color-preview" aria-live="polite"></p>
@@ -200,6 +205,9 @@
       <p class="set-hint">Každý účet má vlastní složku Claude Code. Aplikace ho použije jen tehdy, když je v té složce přihlášený
         <strong>právě zadaný e-mail</strong> – jiný účet (třeba osobní) tak nejde použít ani omylem. Novou složku přihlásíte
         tlačítkem <em>Příkaz pro přihlášení</em>: vložte ho do terminálu, spusťte a napište <code>/login</code>.</p>
+      <p class="set-hint">Účet s <strong>API klíčem</strong> (z platform.claude.com) se v terminálu nepřihlašuje: klíč zadáte sem,
+        aplikace ho uloží jen do svého počítače (mimo konfiguraci a Git) a předá ho Claude Code. Zpátky ho už neukáže, jen poslední
+        čtyři znaky. Běhy se pak účtují podle spotřeby API, ne z předplatného.</p>
     </section>
 
     <section class="set-section" aria-labelledby="set-perm-title">
