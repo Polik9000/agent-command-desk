@@ -1,7 +1,7 @@
 // @ts-check
 // Spouštění claude (bez shellu, argumenty jako pole, prompt přes stdin), ověření účtů, běhy.
 import { spawn, execFile } from 'node:child_process';
-import { existsSync, statSync, readFileSync } from 'node:fs';
+import { existsSync, statSync, readFileSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
@@ -13,6 +13,7 @@ import {
   ORCH_MODES, MIN_AGENTS_FILE_VERSION, buildAgents, guidance, composePrompt, userAgentNames, versionAtLeast, parseVersion,
   writeAgentsFile, removeAgentsFile, clearAgentsDir,
 } from './orchestration.mjs';
+import { redactKeyLike } from './apikeys.mjs';
 import { alwaysUpdates, ruleLabel, inputPreview, editPreview, questionsPreview, controlResponse, controlError, PERMISSION_TIMEOUT_MS } from './permissions.mjs';
 
 export { killTree };
@@ -36,12 +37,20 @@ export const userLine = (text) => JSON.stringify({ type: 'user', message: { role
  * Prostředí procesu běhu: seznam úkolů Claude Code (TaskCreate/TaskUpdate → panel Průběh, ověřeno na 2.1.332)
  * a kontrolní body souborů (návrat souborů k dřívější zprávě).
  */
-export function runEnv(account) {
-  return { ...claudeEnv(account), CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1' };
+export function runEnv(account, apiKey = '') {
+  return { ...claudeEnv(account, apiKey), CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1' };
 }
 
-/** Prostředí potomka: bez CLAUDE*, ANTHROPIC_*; CLAUDE_CONFIG_DIR z allowlistu. */
-export function claudeEnv(account) {
+/** API klíč účtu s auth "apiKey" z úložiště klíčů (cfg.apiKeys); jinak ''. */
+export function accountKey(cfg, account) {
+  return account?.auth === 'apiKey' ? (cfg?.apiKeys?.get(account.id) ?? '') : '';
+}
+
+/**
+ * Prostředí potomka: bez CLAUDE*, ANTHROPIC_*; CLAUDE_CONFIG_DIR z allowlistu. Účet s auth "apiKey" dostane
+ * ANTHROPIC_API_KEY ze svého uloženého klíče (jiný účet nikdy – i kdyby klíč někdo předal).
+ */
+export function claudeEnv(account, apiKey = '') {
   /** @type {Record<string,string>} */
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -50,6 +59,7 @@ export function claudeEnv(account) {
     env[k] = v;
   }
   env.CLAUDE_CONFIG_DIR = account.configDirFull;
+  if (account.auth === 'apiKey' && apiKey) env.ANTHROPIC_API_KEY = apiKey;
   return env;
 }
 
@@ -66,7 +76,7 @@ export function claudeExePath(cfg) {
 function runAuthStatus(cfg, account) {
   return new Promise((resolve) => {
     execFile(claudeExePath(cfg), ['auth', 'status', '--json'],
-      { cwd: account.configDirFull, env: claudeEnv(account), windowsHide: true, timeout: 30_000, maxBuffer: 1024 * 1024 },
+      { cwd: account.configDirFull, env: claudeEnv(account, accountKey(cfg, account)), windowsHide: true, timeout: 30_000, maxBuffer: 1024 * 1024 },
       (err, stdout) => resolve({ stdout: String(stdout ?? ''), timedOut: !!err?.killed }));
   });
 }
@@ -83,7 +93,7 @@ export function activeSessions(cfg, account) {
   const p = new Promise((resolve) => {
     let exe;
     try { exe = claudeExePath(cfg); } catch { resolve([]); return; }
-    execFile(exe, ['agents', '--json'], { cwd: account.configDirFull, env: claudeEnv(account), windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 },
+    execFile(exe, ['agents', '--json'], { cwd: account.configDirFull, env: claudeEnv(account, accountKey(cfg, account)), windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 },
       (err, stdout) => {
         let list = [];
         try { list = JSON.parse(String(stdout || '[]')); } catch { /* starší verze */ }
@@ -115,7 +125,7 @@ export class AccountGuard {
 
   all() {
     return this.cfg.accounts.map((a) => this.cache.get(a.id) ??
-      { id: a.id, label: a.label, accent: a.accent, ok: false, email: null, error: 'Ověřuji…', projectsDirectory: null, checkedAt: 0 });
+      { id: a.id, label: a.label, accent: a.accent, auth: a.auth, keyHint: null, ok: false, email: null, error: 'Ověřuji…', projectsDirectory: null, checkedAt: 0 });
   }
 
   async refreshAll() {
@@ -144,8 +154,15 @@ export class AccountGuard {
   }
 
   async #runCheck(a) {
-    const base = { id: a.id, label: a.label, accent: a.accent };
+    const apiKey = a.auth === 'apiKey';
+    const key = accountKey(this.cfg, a);
+    const base = { id: a.id, label: a.label, accent: a.accent, auth: a.auth, keyHint: key ? `…${key.slice(-4)}` : null };
     const fail = (error, email = null) => ({ ...base, ok: false, email, error, projectsDirectory: null, checkedAt: Date.now() });
+    if (apiKey && !key) return fail('Chybí API klíč – zadejte ho v Nastavení → Účty.');
+    // Účet s klíčem se nepřihlašuje v terminálu, takže složku (sezení, nastavení) založí aplikace sama.
+    if (apiKey && !existsSync(a.configDirFull)) {
+      try { mkdirSync(a.configDirFull, { recursive: true }); } catch (e) { return fail(`Složku účtu nejde založit: ${e.code ?? e.message}`); }
+    }
     if (!existsSync(a.configDirFull)) return fail('Složka účtu neexistuje.');
     const exeErr = checkClaudeExe(this.cfg.claudeExeFull);
     if (exeErr) return fail(exeErr);
@@ -156,10 +173,17 @@ export class AccountGuard {
     try { r = JSON.parse(out.stdout); } catch { r = null; }
     if (!r || typeof r !== 'object')
       return fail(out.timedOut ? 'Kontrola účtu vypršela.' : 'Neočekávaný výstup `claude auth status`.');
-    const email = typeof r.email === 'string' ? r.email : null;
-    if (r.loggedIn !== true) return fail('Účet není přihlášen – spusťte claude s CLAUDE_CONFIG_DIR tohoto účtu a /login.');
-    if (!email || email.toLowerCase() !== a.expectedEmail.toLowerCase())
-      return fail(`Přihlášen jiný účet (${email ?? '?'}), očekáván ${a.expectedEmail}.`, email);
+    const email = apiKey ? null : (typeof r.email === 'string' ? r.email : null);
+    if (apiKey) {
+      // `auth status` klíč neověřuje u služby (neplatný klíč se ukáže až při prvním běhu); kontroluje se, že
+      // Claude Code opravdu použije klíč z ANTHROPIC_API_KEY, ne jiné přihlášení ve složce.
+      if (r.loggedIn !== true || r.authMethod !== 'api_key' || r.apiKeySource !== 'ANTHROPIC_API_KEY')
+        return fail('Claude Code nepoužívá zadaný API klíč – zkontrolujte nastavení ve složce účtu (apiKeyHelper, env).');
+    } else {
+      if (r.loggedIn !== true) return fail('Účet není přihlášen – spusťte claude s CLAUDE_CONFIG_DIR tohoto účtu a /login.');
+      if (!email || email.toLowerCase() !== a.expectedEmail.toLowerCase())
+        return fail(`Přihlášen jiný účet (${email ?? '?'}), očekáván ${a.expectedEmail}.`, email);
+    }
     if (typeof r.configDirectory !== 'string' || !samePath(r.configDirectory, a.configDirFull))
       return fail('Claude hlásí jinou konfigurační složku.', email);
     if (typeof r.projectsDirectory !== 'string' || !isUnder(r.projectsDirectory, a.configDirFull))
@@ -270,7 +294,10 @@ export class ClaudeRunner {
   isProjectBusy(projectId) { for (const r of this.runs.values()) if (r.projectId === projectId) return true; return false; }
   isAccountBusy(accountId) { for (const r of this.runs.values()) if (r.accountId === accountId) return true; return false; }
   /** Zavře čekající procesy účtu (po odebrání účtu z Nastavení). */
-  closeAccount(accountId) { for (const p of [...this.idle.values()]) if (p.accountId === accountId) this.#retire(p); }
+  closeAccount(accountId) {
+    for (const p of [...this.idle.values()]) if (p.accountId === accountId) this.#retire(p);
+    activeCache.delete(accountId); // „běží jinde“ se načte znovu s novým klíčem / účtem
+  }
   /** Příkazy, skilly a agenti pro nabídku `/` – z cache (10 min), jinak krátký proces bez dotazu na model. */
   async commandsFor(account, project) {
     const key = `${account.id}|${project.id}`;
@@ -375,7 +402,7 @@ export class ClaudeRunner {
     let child;
     try {
       child = this.spawnFn(claudeExePath(this.cfg), args, {
-        cwd: project.pathFull, env: runEnv(account), shell: false, stdio: ['pipe', 'pipe', 'pipe'], ...childSpawnOptions(),
+        cwd: project.pathFull, env: runEnv(account, accountKey(this.cfg, account)), shell: false, stdio: ['pipe', 'pipe', 'pipe'], ...childSpawnOptions(),
       });
     } catch (e) { dropFile(); throw e; }
     let closedResolve;
@@ -486,7 +513,7 @@ export class ClaudeRunner {
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'plan',
       '--permission-prompts', 'none', ...(sessionId ? ['--resume', sessionId] : ['--no-session-persistence'])];
     const child = this.spawnFn(claudeExePath(this.cfg), args, {
-      cwd: project.pathFull, env: runEnv(account), shell: false, stdio: ['pipe', 'pipe', 'pipe'], ...childSpawnOptions(),
+      cwd: project.pathFull, env: runEnv(account, accountKey(this.cfg, account)), shell: false, stdio: ['pipe', 'pipe', 'pipe'], ...childSpawnOptions(),
     });
     let closedResolve;
     const proc = { id: `tmp-${randomUUID().slice(0, 6)}`, child, exited: false, stdinOpen: true, pending: new Map(), run: null,
@@ -614,7 +641,7 @@ export class ClaudeRunner {
     const { child, parser } = proc;
     child.on('error', (e) => { proc.spawnError = e; });
     child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (d) => { proc.stderr = (proc.stderr + d).slice(-4000); });
+    child.stderr.on('data', (d) => { proc.stderr = redactKeyLike(proc.stderr + d).slice(-4000); });
     child.stdin.on('error', () => { /* proces skončil dřív, než přečetl stdin */ });
 
     const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -700,7 +727,7 @@ export class ClaudeRunner {
       if (this.idle.get(proc.sessionId) === proc) this.#unpark(proc);
       const run = proc.run;
       if (!run || run.ended) { this.log(`Proces ${proc.id} skončil kódem ${code}`); return; }
-      if (proc.spawnError) run.emit('event', ev('error', { message: `Běh selhal: ${proc.spawnError.message}` }));
+      if (proc.spawnError) run.emit('event', ev('error', { message: `Běh selhal: ${redactKeyLike(proc.spawnError.message)}` }));
       this.#emitPlans(proc, run);
       const exitCode = typeof code === 'number' ? code : -1;
       const err = proc.stderr.trim() && exitCode !== 0 && !run.stopped ? proc.stderr.trim() : undefined;

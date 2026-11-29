@@ -10,16 +10,21 @@ import {
 export { expand, norm, samePath, isUnder } from './platform.mjs';
 import { normalizeOrchestration } from './orchestration.mjs';
 
-/** @typedef {{id:string,label:string,configDir:string,expectedEmail:string,accent:string,configDirFull:string}} Account */
+/**
+ * auth: 'login' = přihlášení účtem Claude (ověřuje se expectedEmail), 'apiKey' = API klíč z Nastavení (apikeys.mjs).
+ * @typedef {{id:string,label:string,auth:'login'|'apiKey',configDir:string,expectedEmail:string,accent:string,configDirFull:string}} Account
+ */
 /** @typedef {{id:string,label:string,path:string,pathFull:string}} Project */
 /**
  * @typedef {{app:{id:string,name:string}, port:number, openBrowser:boolean, startFullscreen?:boolean, interactivePermissions?:boolean, sessionProcessMinutes?:number,
  *   claudeExeFull:string, gitExeFull:string, browserExeFull:string, stateDirFull:string,
  *   disallowedTools:string[], appendSystemPrompt:string, defaultAccount:string, accounts:Account[],
  *   defaultProject:string, projects:Project[], models:Array<{id:string,label:string}>,
- *   orchestration: ReturnType<typeof normalizeOrchestration>}} Config
+ *   orchestration: ReturnType<typeof normalizeOrchestration>, apiKeys?: import('./apikeys.mjs').ApiKeyStore}} Config
  */
 
+/** Způsob přihlášení účtu. */
+export const AUTH_KINDS = ['login', 'apiKey'];
 const APP_ID_RX = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const MODEL_ID_RX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/; // nikdy nezačíná „-“ → nejde podstrčit přepínač
 /** Úsilí (effort) podle `claude --help`; '' = výchozí. */
@@ -82,7 +87,10 @@ export function parseConfig(raw, name, { checkExe = true } = {}) {
   if (!cfg.accounts.some((a) => a.id === cfg.defaultAccount)) fail('defaultAccount není v accounts');
   for (const a of cfg.accounts) {
     if (!a.id || !a.label) fail('účet musí mít id a label');
-    if (!a.expectedEmail) fail(`účet ${a.id} nemá expectedEmail`);
+    a.auth ??= 'login';
+    if (!AUTH_KINDS.includes(a.auth)) fail(`účet ${a.id}: auth musí být "login" nebo "apiKey"`);
+    if (a.auth === 'login' && !a.expectedEmail) fail(`účet ${a.id} nemá expectedEmail`);
+    if (a.auth === 'apiKey') a.expectedEmail = '';
     if (!a.configDir) fail(`účet ${a.id} nemá configDir`);
     a.accent ??= '#7aa2ff';
     a.configDirFull = expand(forPlatform(a.configDir) ?? '');

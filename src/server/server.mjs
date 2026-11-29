@@ -14,6 +14,7 @@ import { gitStatus, gitFiles, gitDiff } from './lib/git.mjs';
 import { AttachmentStore, attachmentsPrompt, MAX_PER_RUN as MAX_ATTACHMENTS } from './lib/attachments.mjs';
 import { openWindow, createHeartbeat } from './lib/window.mjs';
 import { changeProjects, settingsView } from './lib/settings.mjs';
+import { ApiKeyStore, checkApiKey } from './lib/apikeys.mjs';
 import { streamRun } from './lib/runstream.mjs';
 import { ORCH_MODES, MIN_AGENTS_FILE_VERSION } from './lib/orchestration.mjs';
 import { DECISIONS } from './lib/permissions.mjs';
@@ -28,7 +29,8 @@ const LOCAL = path.dirname(CONFIG_FILE);
 const MAX_BODY = 1024 * 1024;
 const MAX_PROMPT = 100_000;
 
-const log = (m) => console.log(`${new Date().toISOString()} ${m}`);
+// Do logu nikdy uložený API klíč (cfg.apiKeys existuje až po načtení konfigurace).
+const log = (m) => console.log(`${new Date().toISOString()} ${cfg?.apiKeys ? cfg.apiKeys.redact(m) : m}`);
 
 let cfg;
 try { cfg = loadConfig(CONFIG_FILE); } catch (e) {
@@ -75,6 +77,8 @@ if (!acquireSingleInstance()) {
 
 const secret = createSecret();
 const heartbeat = createHeartbeat();
+// API klíče účtů s auth "apiKey" – mimo konfiguraci, jen ve složce stavu (viz docs/security.md).
+cfg.apiKeys = new ApiKeyStore(path.join(stateDir, 'api-keys.json'));
 const accounts = new AccountGuard(cfg, log);
 const runner = new ClaudeRunner(cfg, log);
 const attachments = new AttachmentStore(stateDir, log);
@@ -113,7 +117,7 @@ function readJson(req) {
   });
 }
 
-const publicAccount = (s) => ({ id: s.id, label: s.label, accent: s.accent, ok: s.ok, email: s.email, error: s.error });
+const publicAccount = (s) => ({ id: s.id, label: s.label, accent: s.accent, auth: s.auth, keyHint: s.keyHint, ok: s.ok, email: s.email, error: s.error });
 
 /** Účet + projekt z query; účet musí být ověřený. */
 async function resolveAccountProject(res, accountId, projectId) {
@@ -324,18 +328,51 @@ async function handleApi(req, res, url) {
       if (!body || typeof body !== 'object') return problem(res, 400, 'Prázdný požadavek.');
     } else req.resume();
     const change = req.method === 'POST'
-      ? { op: 'addAccount', label: body.label, configDir: body.configDir, expectedEmail: body.expectedEmail, accent: body.accent }
+      ? { op: 'addAccount', label: body.label, auth: body.auth, configDir: body.configDir, expectedEmail: body.expectedEmail, accent: body.accent }
       : { op: 'removeAccount', id: decodeURIComponent(m[1]) };
     try {
-      const r = changeProjects(CONFIG_FILE, cfg, /** @type {any} */ (change), { isBusy: (x) => runner.isAccountBusy(x) });
+      // Klíč se ověří před zápisem konfigurace a uloží těsně před ním (selže-li uložení, účet nevznikne).
+      const key = change.op === 'addAccount' && change.auth === 'apiKey' ? checkApiKey(body.apiKey) : '';
+      let keyFor = '';
+      let r;
+      try {
+        r = changeProjects(CONFIG_FILE, cfg, /** @type {any} */ (change), {
+          isBusy: (x) => runner.isAccountBusy(x),
+          beforeWrite: (id) => { if (key) { cfg.apiKeys.set(id, key); keyFor = id; } },
+        });
+      } catch (e) {
+        // Konfigurace se nezapsala → klíč nového účtu nesmí zůstat na disku.
+        if (keyFor) try { cfg.apiKeys.remove(keyFor); } catch (e2) { log(`Nastavení: klíč nezapsaného účtu nejde smazat: ${e2.message}`); }
+        throw e;
+      }
       log(`Nastavení: účet ${r.id} – ${change.op}`);
-      if (change.op === 'removeAccount') { accounts.forget(r.id); runner.closeAccount(r.id); }
-      else accounts.check(findAccount(cfg, r.id)).catch(() => {});
+      if (change.op === 'removeAccount') {
+        accounts.forget(r.id); runner.closeAccount(r.id);
+        try { cfg.apiKeys.remove(r.id); } catch (e) { log(`Nastavení: API klíč odebraného účtu ${r.id} nejde smazat: ${e.message}`); }
+      } else accounts.check(findAccount(cfg, r.id)).catch(() => {});
       return sendJson(res, 200, { ...settingsView(cfg), changed: r.id });
     } catch (e) {
       if (!e.status) log(`Nastavení: zápis selhal: ${e.message}`);
       return problem(res, e.status ?? 500, e.status ? e.message : 'Uložení konfigurace selhalo.');
     }
+  }
+  // API klíč účtu s auth "apiKey": jen zápis (klíč se nikdy nevrací, v odpovědi je nápověda …abcd).
+  if (req.method === 'PUT' && (m = /^\/api\/settings\/accounts\/([^/]+)\/api-key$/.exec(p))) {
+    let body;
+    try { body = await readJson(req); } catch (e) { return problem(res, e.status ?? 400, e.message); }
+    const account = findAccount(cfg, decodeURIComponent(m[1]));
+    if (!account) return problem(res, 404, 'Neznámý účet.');
+    if (account.auth !== 'apiKey') return problem(res, 400, 'Tento účet se přihlašuje účtem Claude, ne API klíčem.');
+    if (runner.isAccountBusy(account.id)) return problem(res, 409, 'Na účtu právě běží Claude – nejdřív ho zastavte.');
+    try { cfg.apiKeys.set(account.id, body?.apiKey); }
+    catch (e) {
+      if (!e.status) log(`Nastavení: uložení API klíče selhalo: ${e.message}`);
+      return problem(res, e.status ?? 500, e.status ? e.message : 'Uložení API klíče selhalo.');
+    }
+    log(`Nastavení: účet ${account.id} – nový API klíč`);
+    runner.closeAccount(account.id); // čekající procesy mají starý klíč v prostředí
+    await accounts.check(account).catch(() => {});
+    return sendJson(res, 200, { ...settingsView(cfg), changed: account.id });
   }
   // Výchozí režim orchestrace pro nová sezení (zápis do local/config.json).
   if (req.method === 'PUT' && p === '/api/settings/orchestration') {
@@ -539,7 +576,7 @@ async function startRun(req, res) {
 
   streamRun(res, run, { runId: run.id, account: account.id, project: project.id, mode: body.mode, model, effort,
     warm: run.warm || undefined, fork: fork || undefined, side: side || undefined, chrome: chrome || undefined, orchestration },
-  [usage.observer(account.id, project.id, { model, effort })]);
+  [usage.observer(account.id, project.id, { model, effort })], (s) => cfg.apiKeys.redact(s));
 }
 
 /* ---------- Server ---------- */
