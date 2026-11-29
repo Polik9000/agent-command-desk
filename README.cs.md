@@ -290,10 +290,11 @@ souborů jsou pro tyto procesy zapnuté. Podrobnosti: [docs/claude-code-headless
 ```
 npm test        # ~120 testů: parser proudu, runner s falešným claude (řídicí požadavky, přerušení, kopie), config, nastavení, git, soubory, sezení, historie spotřeby, oprávnění, fronta, 401/403/CSP
 npm run check   # kontrola syntaxe
+npm run ui-check   # kontrola rozhraní v headless Chrome: axe-core (WCAG 2.2 AA), chyby v konzoli, klávesnice, hledání, stream, šířky 390–1382 px (--shots složka uloží snímky)
 node scripts/screenshots.mjs   # nové snímky do docs/screenshots (izolovaná instance, headless Chrome; jiná cesta: CHROME=…)
 ACD_OPEN_BROWSER=0 node src/server/server.mjs   # vypíše adresu s tokenem na interaktivní konzoli
 ```
-Testy nepotřebují skutečný `claude`; CI je spouští na Windows, macOS i Linuxu.
+Testy nepotřebují skutečný `claude`; CI je spouští na Windows, macOS i Linuxu, kontrolu rozhraní na Linuxu s Chromem.
 Proměnné prostředí jen pro testy: `ACD_CONFIG`, `ACD_TOKEN` (≥ 32 znaků), `ACD_PORT`, `ACD_OPEN_BROWSER`.
 Texty: ve skriptech se píší česky jako `_t('Česká věta {0}', arg)`, anglický překlad patří do `src/server/wwwroot/i18n.en.js` pod stejným klíčem (`tests/i18n.test.mjs` selže, když chybí nebo mají různé `{n}`). Statické HTML se překládá podle přesného textu, hlášky serveru funkcí `_tr()`.
 Knihovny a volitelná písma: `scripts/fetch-vendor.ps1` (pevné verze, viz `src/server/wwwroot/vendor/VERSIONS.md`).
