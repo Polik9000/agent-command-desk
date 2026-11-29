@@ -91,3 +91,31 @@ test('explainError: neznámá nebo prázdná chyba → null (ukáže se surový 
   assert.equal(U.explainError(''), null);
   assert.equal(U.explainError(undefined), null);
 });
+
+test('stableCut: hranice hotové části rozepsané odpovědi (PERF-001)', () => {
+  const cut = (t) => { const i = U.stableCut(t); return [t.slice(0, i), t.slice(i)]; };
+  assert.equal(U.stableCut(''), 0);
+  assert.equal(U.stableCut(undefined), 0);
+  assert.deepEqual(cut('Jeden odstavec, který se ještě píše'), ['', 'Jeden odstavec, který se ještě píše']);
+  assert.deepEqual(cut('První.\n\nDruhý.\n\nTřetí se pí'), ['První.\n\nDruhý.\n\n', 'Třetí se pí']);
+  assert.deepEqual(cut('Hotovo.\n\n'), ['', 'Hotovo.\n\n'], 'za prázdným řádkem zatím nic není');
+  // Prázdný řádek uvnitř bloku kódu hranicí není; po uzavření bloku ano.
+  assert.deepEqual(cut('Úvod.\n\n```js\nconst a = 1;\n\nconst b'), ['Úvod.\n\n', '```js\nconst a = 1;\n\nconst b']);
+  assert.deepEqual(cut('```\nx\n\ny\n```\n\nKonec'), ['```\nx\n\ny\n```\n\n', 'Konec']);
+  assert.deepEqual(cut('~~~\na\n\n~~~\n\nB'), ['~~~\na\n\n~~~\n\n', 'B']);
+  // Kratší nebo jiné oplocení blok nezavře.
+  assert.deepEqual(cut('````\na\n```\n\nb'), ['', '````\na\n```\n\nb']);
+  assert.deepEqual(cut('```\na\n~~~\n\nb'), ['', '```\na\n~~~\n\nb']);
+  // Odsazené pokračování položky seznamu (a odsazený kód) hranicí není.
+  assert.deepEqual(cut('1. Položka\n\n    pokračování'), ['', '1. Položka\n\n    pokračování']);
+  assert.deepEqual(cut('A\n\n\tkód\n\nB'), ['A\n\n\tkód\n\n', 'B']);
+  // Před položkou seznamu hranice není: seznam s prázdnými řádky mezi položkami se nesmí rozpadnout na dva.
+  assert.deepEqual(cut('Úvod.\n\n1. jedna\n\n2. dva\n\n3. tř'), ['', 'Úvod.\n\n1. jedna\n\n2. dva\n\n3. tř']);
+  assert.deepEqual(cut('A.\n\nB.\n\n1. jedna\n\n2. dva'), ['A.\n\n', 'B.\n\n1. jedna\n\n2. dva']);
+  assert.deepEqual(cut('- a\n\n- b\n\n* c\n\n+ d'), ['', '- a\n\n- b\n\n* c\n\n+ d']);
+  assert.deepEqual(cut('1. a\n\n2) b\n\nKonec seznamu.\n\nDal'), ['1. a\n\n2) b\n\nKonec seznamu.\n\n', 'Dal']);
+  assert.deepEqual(cut('A\n\n-pomlčka bez mezery'), ['A\n\n', '-pomlčka bez mezery'], 'značka seznamu jen s mezerou za ní');
+  assert.deepEqual(cut('A\n\n2024. rok'), ['', 'A\n\n2024. rok'], '„2024. rok“ je v Markdownu číslovaný seznam');
+  // Windows konce řádků.
+  assert.deepEqual(cut('A\r\n\r\nB\r\n\r\nC'), ['A\r\n\r\nB\r\n\r\n', 'C']);
+});

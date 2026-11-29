@@ -41,10 +41,13 @@ U každé je doporučení. Nic z toho nebrání sloučení větve.
 - Sezení patří Claude Code (`~/.claude…/projects`). Skrytí v aplikaci by šlo jen jako seznam v `localStorage`.
   Opravdová archivace by znamenala sahat do dat Claude Code. **Potřebuji rozhodnutí,** jestli to vůbec chcete.
 
-## 6. PERF-001 (2. část) – inkrementální render streamu
+## 6. PERF-001 (2. část) – inkrementální render streamu ✅ vyřešeno 2026-11-29
 - **Hotovo:** Render je omezený na 1× za 120 ms a nepřepisuje text, který máte právě označený.
 - **Otevřené:** Stabilní prefix vykreslovat jen jednou. **Doporučení:** až po FE-003 a po změření na dlouhé odpovědi
   (DevTools → Performance). Bez měření nevím, jestli je to potřeba.
+- **Výsledek:** hotová část odpovědi (`AcdUtil.stableCut`) se vykreslí jen jednou, přepisuje se jen rozepsaný konec.
+  Odpověď 50 kB v headless Chrome: vykreslování celkem 100 s / 455× → 1 s / 85×. Konečná podoba beze změny.
+  Označený text v hotové části už psaní nezastaví.
 
 ## 7. Drobnost z review (nejisté)
 - Když běh selže dřív, než přijde první událost, text se vrátí do pole a bublina zprávy v chatu zůstane. Kdyby

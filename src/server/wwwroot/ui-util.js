@@ -95,5 +95,32 @@
     return null;
   }
 
-  root.AcdUtil = { parseColor, luminance, contrast, onAccent, accentInk, shiftHeading, explainError };
+  /**
+   * Kde končí „hotová“ část rozepsané odpovědi v Markdownu (PERF-001): index začátku posledního neodsazeného řádku
+   * po prázdném řádku mimo blok kódu (``` nebo ~~~), který nezačíná položkou seznamu. Text před ním se vykreslí
+   * stejně, ať přijde cokoli dál. Jinak 0.
+   * Odsazený řádek hranicí není (pokračování položky by se samostatně vykreslilo jako blok kódu) a položka seznamu
+   * taky ne (seznam s prázdnými řádky mezi položkami by se rozpadl na dva).
+   */
+  function stableCut(text) {
+    const s = String(text || '');
+    let pos = 0, cut = 0, fence = null, prevBlank = false;
+    for (const line of s.split('\n')) {
+      const body = line.replace(/\r$/, '');
+      if (fence) {
+        const m = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(body);
+        if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null;
+        prevBlank = false;
+      } else {
+        if (prevBlank && /^\S/.test(body) && !/^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(body)) cut = pos;
+        const m = /^ {0,3}(`{3,}|~{3,})/.exec(body);
+        if (m) fence = m[1];
+        prevBlank = body.trim() === '';
+      }
+      pos += line.length + 1;
+    }
+    return cut;
+  }
+
+  root.AcdUtil = { parseColor, luminance, contrast, onAccent, accentInk, shiftHeading, explainError, stableCut };
 })(typeof window !== 'undefined' ? window : globalThis);
