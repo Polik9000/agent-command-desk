@@ -19,15 +19,17 @@ U každé je doporučení. Nic z toho nebrání sloučení větve.
 - **Doporučení:** (a). Jako první vyčlenit reducer událostí běhu (`handleEvent`) a otestovat ho
   s `tests/fixtures/fake-claude.mjs`.
 
-## 3. UI-007 (zbytek) – hierarchie tlačítek v hlavičce
+## 3. UI-007 (zbytek) – hierarchie tlačítek v hlavičce ✅ vyřešeno 2026-11-29
 - **Hotovo:** Hover u akcentu drží barvu účtu, karty nástrojů mají hover a Zastavit je červený.
 - **Otevřené:** Navigace v hlavičce (Soubory, Příkazy, Nastavení) jako textová tlačítka bez verzálek. Je to
   designová volba, audit ji označil „nejdřív se shodnout na směru“.
 - **Doporučení:** Udělat to spolu s UI-005/UI-006 jako jeden krok „design polish“, s náhledem před a po.
+- **Výsledek:** Soubory, Příkazy a Nastavení jsou textová tlačítka (třída `btn-nav`) s podbarvením při najetí; verzálkové pilulky zůstaly akcím.
 
-## 4. Audit kap. 6, bod 5 – vzhled vlastních bublin
+## 4. Audit kap. 6, bod 5 – vzhled vlastních bublin ✅ vyřešeno 2026-11-29
 - Dlouhé vlastní zprávy jsou celé tučně na syté výplni. Návrh: běžný řez nebo světlejší výplň s akcentovým okrajem.
   Jde o čistě designové rozhodnutí. **Doporučení:** vyzkoušet na screenshotu 02 a rozhodnout.
+- **Výsledek:** Běžný řez a textové písmo, výplň v barvě účtu zůstala (bubliny jsou dál poznat na první pohled).
 
 ## 5. Audit kap. 6, bod 4 – archivace sezení
 - Sezení patří Claude Code (`~/.claude…/projects`). Skrytí v aplikaci by šlo jen jako seznam v `localStorage`.
