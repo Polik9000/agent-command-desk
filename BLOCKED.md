@@ -22,6 +22,7 @@ U každé je doporučení. Nic z toho nebrání sloučení větve.
   Testy `tests/run-events.test.mjs`, včetně skutečných událostí z `fake-claude.mjs`. Další kroky: vyčleňovat sekce `app.js` po jedné.
 - **Krok 2 hotový (2026-11-29):** statistiky a grafy v čase jsou v `stats.js` (přesun beze změn, −444 řádků z `app.js`).
 - **Krok 3 hotový (2026-11-29):** paleta příkazů v `palette.js`, Nastavení (obě části) v `settings.js`. `app.js` má 3 676 řádků (původně 4 702).
+- **Krok 4 hotový (2026-11-29):** git přehled s komentáři k diffu v `git.js`, soubory projektu (seznam, strom, náhled) v `files.js`. `app.js` má 3 242 řádků.
 
 ## 3. UI-007 (zbytek) – hierarchie tlačítek v hlavičce ✅ vyřešeno 2026-11-29
 - **Hotovo:** Hover u akcentu drží barvu účtu, karty nástrojů mají hover a Zastavit je červený.
