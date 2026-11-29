@@ -25,3 +25,20 @@ jobs:
       - name: Shell scripts parse
         if: runner.os != 'Windows'
         run: for f in scripts/*.sh; do sh -n "$f"; done
+
+  # Kontrola rozhraní: izolovaná instance v headless Chrome (předinstalovaný na Ubuntu), axe-core, chyby v konzoli,
+  # klávesnice, stream, šířky okna. Při selhání jsou snímky v artefaktu ui-check-shots.
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run ui-check -- --shots ui-check-shots
+      - name: Snímky při selhání
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-check-shots
+          path: ui-check-shots

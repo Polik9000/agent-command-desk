@@ -283,10 +283,11 @@ switched on for these processes. Details: [docs/claude-code-headless.md](docs/cl
 ```
 npm test        # ~120 tests: stream parser, runner with a fake claude (control requests, interrupt, copies), config, settings, git, files, sessions, usage history, permissions, queue, 401/403/CSP
 npm run check   # syntax check
+npm run ui-check   # UI check in headless Chrome: axe-core (WCAG 2.2 AA), console errors, keyboard, find, streaming, widths 390–1382 px (--shots dir saves screenshots)
 node scripts/screenshots.mjs   # regenerate docs/screenshots (isolated instance, headless Chrome; CHROME=path to override)
 ACD_OPEN_BROWSER=0 node src/server/server.mjs   # prints the URL with token on an interactive console
 ```
-No real `claude` is needed for the tests; CI runs them on Windows, macOS and Linux.
+No real `claude` is needed for the tests; CI runs them on Windows, macOS and Linux, and the UI check on Linux with Chrome.
 Test-only environment variables: `ACD_CONFIG`, `ACD_TOKEN` (≥ 32 chars), `ACD_PORT`, `ACD_OPEN_BROWSER`.
 Texts: write them in Czech as `_t('Česká věta {0}', arg)` in the scripts; the English translation goes into `src/server/wwwroot/i18n.en.js` under the same key (`tests/i18n.test.mjs` fails when one is missing or its `{n}` differ). Static HTML is translated by exact text match; server messages by `_tr()`.
 Vendor libraries and optional fonts: `scripts/fetch-vendor.ps1` (pinned versions, see `src/server/wwwroot/vendor/VERSIONS.md`).

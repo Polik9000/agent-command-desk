@@ -1,67 +1,19 @@
 // Snímky do README (docs/screenshots/01–04.png): izolovaná instance aplikace s dočasným configem a demo projektem,
-// headless Chrome přes CDP, stavy vykreslené vložením událostí (nic se neposílá skutečnému Claude).
+// headless Chrome přes CDP (scripts/lib/browser.mjs), stavy vykreslené vložením událostí (nic se neposílá skutečnému Claude).
 // Použití: node scripts/screenshots.mjs [výstupní složka]   (Chrome: proměnná CHROME, jinak výchozí cesta podle OS)
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
-import os from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { launch, root, sleep } from './lib/browser.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.resolve(process.argv[2] || path.join(root, 'docs', 'screenshots'));
-const tmp = mkdtempSync(path.join(os.tmpdir(), 'acd-shots-'));
 const W = 1382, H = 804;
-const CHROME = process.env.CHROME || (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-  : process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
-
-// Demo projekt: git se dvěma změnami, ať hlavička ukazuje „větev main • 2 změny“.
-const proj = path.join(tmp, 'website');
-mkdirSync(path.join(proj, 'src', 'pages'), { recursive: true });
-writeFileSync(path.join(proj, 'src', 'pages', 'kontakt.html'), '<main>\n  <p>Napište nám.</p>\n</main>\n');
-writeFileSync(path.join(proj, 'README.md'), '# Website\n');
-const git = (...a) => execFileSync('git', ['-C', proj, ...a], { stdio: 'ignore' });
-git('init', '-q', '-b', 'main');
-git('-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', 'add', '.');
-git('-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', 'commit', '-q', '-m', 'init');
-writeFileSync(path.join(proj, 'src', 'pages', 'kontakt.html'), '<main>\n  <p>Napište nám.</p>\n  <form></form>\n</main>\n');
-writeFileSync(path.join(proj, 'src', 'pages', 'akce.html'), '<main></main>\n');
-
-const cfgFile = path.join(tmp, 'config.json');
-writeFileSync(cfgFile, JSON.stringify({
-  app: { id: 'acd-shots', name: 'Agent Command Desk' }, claudeExe: process.execPath, stateDir: path.join(tmp, 'state'),
-  accounts: [{ id: 'work', label: 'Work', configDir: path.join(tmp, 'w'), expectedEmail: 'work@example.com', accent: '#7aa2ff' },
-    { id: 'client', label: 'Client', configDir: path.join(tmp, 'c'), expectedEmail: 'client@example.com', accent: '#7ee0a0' }],
-  projects: [{ id: 'website', label: 'website', path: proj }],
-}));
-const TOKEN = 'shots-token-0123456789abcdefghijklmnopqrstuvwxyz01';
-const srv = spawn(process.execPath, [path.join(root, 'src', 'server', 'server.mjs')], {
-  env: { ...process.env, ACD_CONFIG: cfgFile, ACD_TOKEN: TOKEN, ACD_PORT: '0', ACD_OPEN_BROWSER: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
-const port = await new Promise((res, rej) => {
-  let out = ''; srv.stdout.on('data', (d) => { out += d; const m = /127\.0\.0\.1:(\d+)/.exec(out); if (m) res(Number(m[1])); });
-  setTimeout(() => rej(new Error('server se nespustil')), 15000);
-});
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=9336', `--user-data-dir=${path.join(tmp, 'chrome')}`,
-  `--window-size=${W},${H}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let ws;
-for (let i = 0; i < 50 && !ws; i++) {
-  try { ws = (await (await fetch('http://127.0.0.1:9336/json')).json()).find((x) => x.type === 'page')?.webSocketDebuggerUrl; } catch { }
-  await sleep(200);
-}
-const sock = new WebSocket(ws);
-await new Promise((r) => sock.addEventListener('open', r));
-let id = 0; const pending = new Map();
-sock.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); } });
-const cdp = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); sock.send(JSON.stringify({ id: i, method, params })); });
-const js = async (expr) => { const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
-  if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'chyba skriptu'); return r.result?.result?.value; };
+const t = await launch({ width: W, height: H, prefix: 'acd-shots-' });
+const { cdp, js } = t;
 mkdirSync(outDir, { recursive: true });
 const shot = async (name) => { await sleep(400); const r = await cdp('Page.captureScreenshot', { format: 'png' });
   writeFileSync(path.join(outDir, `${name}.png`), Buffer.from(r.result.data, 'base64')); console.log(`${name}.png`); };
 
-await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/#t=${TOKEN}` });
-await sleep(3000);
+await t.open(3000);
 
 // Společná příprava: účty jako přihlášené, seznam sezení, patička s modelem.
 const SETUP = `(() => {
@@ -136,8 +88,6 @@ try {
   })()`);
   await shot('04-plan');
 } finally {
-  sock.close(); chrome.kill(); srv.kill();
-  await sleep(800);
-  try { rmSync(tmp, { recursive: true, force: true }); } catch { /* Chrome může profil ještě chvíli držet */ }
+  await t.close();
 }
 process.exit(0);

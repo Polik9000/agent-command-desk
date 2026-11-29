@@ -116,7 +116,7 @@ select:hover { border-color: var(--gray-3); }
 .side-search input:focus { border-color: var(--accent-ink); outline: 2px solid transparent; }
 .sessions li { position: relative; }
 .sessions .s-rename { position: absolute; top: .35rem; right: .35rem; opacity: 0; background: var(--gray-2); border: 1px solid var(--line-strong);
-  border-radius: var(--radius); color: var(--fg); font-size: var(--fs-2xs); padding: .15em .45em; cursor: pointer; width: auto; display: block; }
+  border-radius: var(--radius); color: var(--fg); font-size: var(--fs-2xs); padding: .15em .45em; cursor: pointer; width: auto; display: grid; place-items: center; min-width: 24px; min-height: 24px; } /* WCAG 2.5.8: cíl aspoň 24 px i s menším písmem (Linux) */
 .sessions li:hover .s-rename, .sessions li:focus-within .s-rename, .sessions .s-rename:focus-visible { opacity: 1; }
 @media (hover: none) { .sessions .s-rename { opacity: 1; } }
 .sessions .s-snippet { font-size: var(--fs-xs); line-height: 1.35; color: var(--text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }

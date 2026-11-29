@@ -143,6 +143,7 @@ function mdFragment(text, highlight) {
   } else {
     box.textContent = text || '';
   }
+  for (const p of box.querySelectorAll('pre')) p.tabIndex = 0; // dlouhý kód se posouvá – i z klávesnice
   if (highlight && window.hljs) box.querySelectorAll('pre code').forEach((c) => { try { hljs.highlightElement(c); } catch { } });
   const frag = document.createDocumentFragment();
   frag.append(...box.childNodes);
@@ -154,6 +155,8 @@ function renderMd(target, text, highlight) {
 
 /* ---------- Pomocné ---------- */
 const chat = () => $('#chat');
+/** <pre>, který se může posouvat (výstup nástroje, zadání agenta): tabindex 0, aby šel posouvat i z klávesnice. */
+function scrollPre(text) { const p = el('pre', null, text); p.tabIndex = 0; return p; }
 function scrollDown(force) {
   const c = chat();
   if (force) STICK.on = true;
@@ -175,6 +178,8 @@ function clearChat() {
   tools.clear(); // karty nástrojů odstraněné z chatu
   if (typeof AG !== 'undefined') AG.clear();
   $('#empty').hidden = false;
+  STICK.on = true; // prázdný chat je „dole“ – jinak by se u dalšího obsahu ukázalo Na konec
+  $('#to-bottom').hidden = true;
 }
 /** Při přepnutí sezení: úlohy na pozadí, kopie, kontext. */
 function resetSessionUi() {
@@ -1134,10 +1139,10 @@ function fillToolInput(t, name, input, cwd) {
     t.body.appendChild(diffView([{ old: '', new: input.content || '' }], toolSummary(name, input, cwd)));
   } else if ((name === 'Bash' || name === 'PowerShell') && input) {
     t.body.appendChild(el('div', 'eyebrow', _t('Příkaz')));
-    t.body.appendChild(el('pre', null, input.command || ''));
+    t.body.appendChild(scrollPre(input.command || ''));
   } else if (input && Object.keys(input).length) {
     t.body.appendChild(el('div', 'eyebrow', _t('Vstup')));
-    t.body.appendChild(el('pre', null, JSON.stringify(input, null, 2)));
+    t.body.appendChild(scrollPre(JSON.stringify(input, null, 2)));
   }
 }
 
@@ -1152,7 +1157,7 @@ function fillToolResult(t, ev) {
   }
   if (ev.content) {
     t.body.appendChild(el('div', 'eyebrow', _t('Výsledek')));
-    t.body.appendChild(el('pre', null, ev.content));
+    t.body.appendChild(scrollPre(ev.content));
   }
   for (const im of ev.images || []) {
     if (!/^image\/(png|jpeg|gif|webp)$/.test(im.mediaType)) continue;
@@ -2390,7 +2395,7 @@ function agentCard(id, input) {
       if (input.subagent_type) { a.info.type = input.subagent_type; renderAgentMeta(a); }
       const p = el('details', 'agent-prompt');
       p.appendChild(el('summary', null, _t('Zadání agenta')));
-      p.appendChild(el('pre', null, String(input.prompt).slice(0, 4000)));
+      p.appendChild(scrollPre(String(input.prompt).slice(0, 4000)));
       a.t.body.insertBefore(p, a.log);
     }
     return a;
@@ -2405,7 +2410,7 @@ function agentCard(id, input) {
   if (input && input.prompt) {
     const p = el('details', 'agent-prompt');
     p.appendChild(el('summary', null, _t('Zadání agenta')));
-    p.appendChild(el('pre', null, String(input.prompt).slice(0, 4000)));
+    p.appendChild(scrollPre(String(input.prompt).slice(0, 4000)));
     t.body.appendChild(p);
   }
   t.body.appendChild(log);
@@ -2841,10 +2846,14 @@ function autoGrow() {
 const STICK = { on: true };
 function setupStick() {
   const c = chat();
-  c.addEventListener('scroll', () => {
+  const update = () => {
     STICK.on = c.scrollHeight - c.scrollTop - c.clientHeight < 48;
     $('#to-bottom').hidden = STICK.on;
-  }, { passive: true });
+  };
+  c.addEventListener('scroll', update, { passive: true });
+  // Změna velikosti okna: kdo byl dole, zůstane dole. Na úzkém okně se posouvá celá stránka (chat nemá vlastní
+  // posuvník), takže Na konec zmizí.
+  window.addEventListener('resize', () => { if (STICK.on) scrollDown(); else update(); }, { passive: true });
   $('#to-bottom').addEventListener('click', () => { scrollDown(true); $('#prompt').focus({ preventScroll: true }); });
 }
 
