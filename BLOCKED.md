@@ -18,6 +18,8 @@ U každé je doporučení. Nic z toho nebrání sloučení větve.
   na ES moduly (`type="module"`), čistší, ale mění načítání a globály.
 - **Doporučení:** (a). Jako první vyčlenit reducer událostí běhu (`handleEvent`) a otestovat ho
   s `tests/fixtures/fake-claude.mjs`.
+- **Krok 1 hotový (2026-11-29):** stav běhu podle událostí je v `run-events.js` (`RunEvents.reduce`), `handleEvent` jen kreslí.
+  Testy `tests/run-events.test.mjs`, včetně skutečných událostí z `fake-claude.mjs`. Další kroky: vyčleňovat sekce `app.js` po jedné.
 
 ## 3. UI-007 (zbytek) – hierarchie tlačítek v hlavičce ✅ vyřešeno 2026-11-29
 - **Hotovo:** Hover u akcentu drží barvu účtu, karty nástrojů mají hover a Zastavit je červený.

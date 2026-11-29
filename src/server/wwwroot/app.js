@@ -3162,19 +3162,15 @@ function flushRender(b) {
   setClaudeText(b, b.raw, false, true);
 }
 
+/** Vykreslí událost běhu. Stav běhu (run) upravuje RunEvents.reduce v run-events.js; tady je jen DOM a globální stav okna. */
 function handleEvent(ev, run, state) {
+  const fx = RunEvents.reduce(run, ev);
+  const working = () => setStatus(run.mode === 'plan' ? _t('Claude plánuje…') : _t('Claude pracuje…'), true);
   switch (ev.type) {
-    case 'run':
-      run.runId = ev.runId;
-      run.warm = ev.warm === true; // navázáno na čekající proces claude (bez startu)
-      break;
     case 'init':
       S.sessionId = ev.sessionId;
-      run.sessionId = ev.sessionId;
-      run.initModel = ev.model || '';
       if (!run.side && run.orchestration) { Agents.saveSessionOrch(localStorage, ev.sessionId, run.orchestration); S.orchNext = null; }
       S.queue.bindSession(run, ev.sessionId);
-      run.cwd = ev.cwd;
       rememberCommands(ev);
       rememberMcp(ev, run);
       markCurrentSession();
@@ -3186,7 +3182,7 @@ function handleEvent(ev, run, state) {
           + (run.effort ? _t(' • effort {0} (požadováno)', run.effort) : '') + ` • v${ev.version || ''}`
           + (run.warm ? _t(' • navázáno na běžící proces') : '') + mcpFoot(ev.mcpServers);
       }
-      setStatus(run.mode === 'plan' ? _t('Claude plánuje…') : _t('Claude pracuje…'), true);
+      working();
       break;
     case 'text_delta': {
       if (ev.parent) break;
@@ -3206,24 +3202,19 @@ function handleEvent(ev, run, state) {
     case 'task':
       taskEvent(ev, run);
       break;
-    case 'bg_tasks': {
+    case 'bg_tasks':
       // Aktuální seznam úloh na pozadí: co v něm není a „běží“, už skončilo.
-      const live = new Set((ev.tasks || []).map((t) => t.taskId));
-      for (const [id, t] of BG.tasks) if (t.status === 'running' && !live.has(id)) { t.status = 'completed'; t.end = Date.now(); }
+      RunEvents.finishMissing(BG.tasks, (ev.tasks || []).map((t) => t.taskId), Date.now());
       renderBackground();
       renderProgress();
       break;
-    }
     case 'title':
       setTimeout(loadSessions, 300);
       break;
     case 'text': {
       if (ev.parent) { agentEvent(ev); break; }
       // Najdi první nefinalizovaný blok této zprávy, jinak vytvoř nový.
-      let target = null;
-      for (const [key, b] of state.msgBlocks) {
-        if (b.messageId === ev.messageId && !state.finalized.has(key)) { target = [key, b]; break; }
-      }
+      let target = RunEvents.openBlock(state.msgBlocks, state.finalized, ev.messageId);
       if (!target) {
         const key = `${ev.messageId}:final${state.msgBlocks.size}`;
         const m = claudeBubble();
@@ -3276,8 +3267,8 @@ function handleEvent(ev, run, state) {
     }
     case 'rate_limit':
       S.limits[run.account] = { ...ev, at: Date.now() };
-      if (ev.status === 'rejected') { run.limitShown = true; run.limitResetsAt = ev.resetsAt; showLimit(run.account, ev.resetsAt); }
-      else if (ev.status === 'allowed_warning') {
+      if (fx.limit) showLimit(run.account, ev.resetsAt);
+      else if (fx.warn) {
         const pct = ev.utilization != null ? ` (${Math.round(ev.utilization * 100)} %)` : '';
         const acc = accountById(run.account);
         showBanner('warn', [el('strong', null, _t('Účet {0} se blíží limitu{1}.', acc ? acc.label : '', pct)),
@@ -3285,10 +3276,8 @@ function handleEvent(ev, run, state) {
       }
       break;
     case 'user_replay':
-      // První potvrzení je úvodní prompt; další = zprávy poslané do běžícího tahu, v pořadí odeslání.
-      run.replays++;
-      if (run.replays === 1) attachUuid(run.bubble, ev.uuid);
-      if (run.replays > 1) {
+      if (fx.first) attachUuid(run.bubble, ev.uuid);
+      else {
         const st = run.injectedBubbles.shift();
         if (st) { st.textContent = _t('Claude si zprávu přečetl'); attachUuid(st.closest('.msg'), ev.uuid); }
       }
@@ -3297,19 +3286,15 @@ function handleEvent(ev, run, state) {
       setStatus(_t('API hlásí chybu, zkouším znovu (pokus {0})…', ev.attempt ?? '?'), true);
       break;
     case 'plan':
-      run.sawPlan = true;
       showPlanCard(ev.content, _t('Plán čeká na schválení'));
       break;
     case 'result': {
-      run.resultText = ev.result;
-      run.resultError = !!ev.isError && !ev.interrupted;
       if (ev.sessionId) { S.sessionId = ev.sessionId; S.queue.bindSession(run, ev.sessionId); markCurrentSession(); }
       if (typeof ev.costUsd === 'number') S.totalCost += ev.costUsd;
       addRunStats(ev, run);
       if ($('#overviewdlg').open) loadOverview();
-      const looksLikeLimit = ev.isError && (ev.apiErrorStatus === 429 || /limit|rate.?limit|usage/i.test(ev.result || ''));
-      if (looksLikeLimit && !run.limitShown) { run.limitShown = true; showLimit(run.account, null, ev.result); }
-      else if (ev.isError && !run.limitShown && !ev.interrupted) showError(_t('Claude skončil s chybou ({0})', ev.subtype || 'error'), ev.result || '');
+      if (fx.limit) showLimit(run.account, null, ev.result);
+      else if (fx.error) showError(_t('Claude skončil s chybou ({0})', ev.subtype || 'error'), ev.result || '');
       if (ev.denials && ev.denials.length) {
         const names = [...new Set(ev.denials.map((d) => d.toolName))].join(', ');
         append(el('div', 'msg msg--note', _t('Zamítnuto {0}× ({1}) – {2}.', ev.denials.length, names, run.mode === 'plan' ? _t('režim Plán nic nemění') : _t('oprávnění'))));
@@ -3322,28 +3307,27 @@ function handleEvent(ev, run, state) {
     case 'permission_resolved': {
       const box = [...document.querySelectorAll('.perm')].find((b) => b.dataset.requestId === ev.requestId);
       resolvePermissionCard(box, ev.decision);
-      run.pendingPermissions = Math.max(0, (run.pendingPermissions || 0) - 1);
-      if (!run.pendingPermissions) setStatus(run.mode === 'plan' ? _t('Claude plánuje…') : _t('Claude pracuje…'), true);
+      if (fx.idle) working();
       break;
     }
-    case 'exit':
+    case 'exit': {
       for (const b of state.msgBlocks.values()) flushRender(b);
       for (const b of document.querySelectorAll('.perm:not([data-state="resolved"])')) resolvePermissionCard(b, ev.stopped ? 'deny' : 'timeout');
       for (const st of run.injectedBubbles.splice(0)) st.textContent = _t('Claude zprávu nestihl převzít – pošlete ji prosím znovu.');
-      run.outcome = ev.stopped ? 'stopped' : run.limitShown ? 'limit'
-        : (ev.code !== 0 || run.resultError || run.hadError) ? 'error' : run.mode === 'plan' ? 'plan' : 'ok';
       if (ev.stopped) { append(el('div', 'msg msg--note', _t('Zastaveno.'))); setStatus(_t('Zastaveno.')); }
-      else if (ev.code !== 0 && ev.stderr && !run.limitShown) showError(_t('claude skončil kódem {0}', ev.code), ev.stderr);
+      else if (fx.stderrError) showError(_t('claude skončil kódem {0}', ev.code), ev.stderr);
       else setStatus(_t('Hotovo.'));
-      if (PR.tasks.length && !PR.tasks.every((t) => t.status === 'completed'))
-        PR.stopped = ev.stopped ? _t('Zastaveno.') : run.limitShown ? _t('Přerušeno limitem účtu.') : _t('Claude skončil před koncem seznamu – pokračujte další zprávou.');
+      if (PR.tasks.length && !PR.tasks.every((t) => t.status === 'completed')) {
+        const why = RunEvents.unfinishedReason(ev, run);
+        PR.stopped = why === 'stopped' ? _t('Zastaveno.') : why === 'limit' ? _t('Přerušeno limitem účtu.') : _t('Claude skončil před koncem seznamu – pokračujte další zprávou.');
+      }
       renderProgress();
       // Plan bez souboru plánu → plán je text odpovědi.
-      if (run.mode === 'plan' && !run.sawPlan && !ev.stopped && !run.resultError && run.resultText) showPlanCard(null, _t('Plán čeká na schválení (text plánu je výše)'), run.resultText);
+      if (fx.planFromText) showPlanCard(null, _t('Plán čeká na schválení (text plánu je výše)'), run.resultText);
       if (ev.kept) setTimeout(loadContext, 300);
       break;
+    }
     case 'error':
-      run.hadError = true;
       showError(_t('Chyba běhu'), _tr(ev.message));
       break;
   }
@@ -3393,7 +3377,7 @@ const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* nevadí
 /* ---------- Průběh práce: seznam úkolů Claude Code (TaskCreate/TaskUpdate, jako Ctrl+T v terminálu) ---------- */
 // Claude si u větších úkolů sám vede seznam kroků; aplikace z něj ukazuje vpravo kroky, procenta a odhad času.
 const PR = { tasks: [], pending: new Map(), hidden: false, timer: null, stopped: null, said: '' };
-const TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']); // v chatu jako karty nástrojů nic neříkají
+const TASK_TOOLS = RunEvents.TASK_TOOLS; // v chatu jako karty nástrojů nic neříkají (run-events.js)
 
 function resetProgress() {
   PR.tasks = [];
@@ -3614,7 +3598,7 @@ function forkSession(id) {
 // Karta agenta: popis úkolu, typ, stav, nástroje a tokeny; po rozbalení živý záznam, co agent dělá (jen sledovat).
 const AG = new Map(); // tool_use id nástroje Agent/Task → {card, log, meta, info}
 const BG = { tasks: new Map() }; // taskId → {description, type, start, status, toolUseId}
-const AGENT_TOOLS = new Set(['Agent', 'Task']);
+const AGENT_TOOLS = RunEvents.AGENT_TOOLS; // run-events.js
 
 function agentCard(id, input) {
   let a = AG.get(id);
